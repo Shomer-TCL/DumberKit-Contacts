@@ -47,6 +47,10 @@ class App : FossifyApp() {
             override fun onActivityResumed(activity: Activity) {
                 // keys only: touches are ignored in every screen of the app
                 activity.ignoreTouches()
+                // DumberKit #1: the system permission prompt pauses and resumes the screen without a new onStart, and
+                // on first run the fake-version warning comes up behind it, so clear it here too, now and once drawn
+                activity.removeModdedAppWarning()
+                activity.window.decorView.post { activity.removeModdedAppWarning() }
                 // Commons' screens we can't change directly: clear focus highlight and a focused first row
                 if (activity is CustomizationActivity) {
                     activity.window.decorView.post {
