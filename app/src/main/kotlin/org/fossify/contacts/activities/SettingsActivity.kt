@@ -48,6 +48,7 @@ class SettingsActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
+        ensureAutomaticBackupScheduled()
         setupTopAppBar(binding.settingsAppbar, NavigationIcon.None)
         dpadCompactTopBar(binding.settingsAppbar, binding.settingsNestedScrollview)
 

@@ -50,6 +50,7 @@ import org.fossify.contacts.dialogs.DPAD_OTHER_LETTER
 import org.fossify.contacts.dialogs.DpadLetterDialog
 import org.fossify.contacts.extensions.callContact
 import org.fossify.contacts.extensions.config
+import org.fossify.contacts.extensions.ensureAutomaticBackupScheduled
 import org.fossify.contacts.extensions.handleGenericContactClick
 import org.fossify.contacts.extensions.sendSmsToContact
 import org.fossify.contacts.extensions.tryImportContactsFromFile
@@ -123,6 +124,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         setupTabs()
         checkContactPermissions()
         checkWhatsNewDialog()
+        ensureAutomaticBackupScheduled()
     }
 
     private var isContactsObserverRegistered = false

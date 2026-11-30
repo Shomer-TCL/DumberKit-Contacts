@@ -58,6 +58,22 @@ fun Context.scheduleNextAutomaticBackup() {
     }
 }
 
+/**
+ * Backups on but no alarm waiting (a reboot whose boot broadcast never came, the app force-stopped or updated):
+ * schedules the next one again. Called when the app or its settings open.
+ */
+fun Context.ensureAutomaticBackupScheduled() {
+    if (!isRPlus() || !config.autoBackup) {
+        return
+    }
+
+    val intent = Intent(this, AutomaticBackupReceiver::class.java)
+    val existing = PendingIntent.getBroadcast(this, AUTOMATIC_BACKUP_REQUEST_CODE, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+    if (existing == null) {
+        checkAndBackupContactsOnBoot()
+    }
+}
+
 fun Context.cancelScheduledAutomaticBackup() {
     val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
     alarmManager.cancel(getAutomaticBackupIntent())
