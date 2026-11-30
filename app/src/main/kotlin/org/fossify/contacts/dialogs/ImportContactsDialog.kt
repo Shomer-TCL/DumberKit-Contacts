@@ -1,95 +1,32 @@
 package org.fossify.contacts.dialogs
 
-import android.text.InputType
-import android.view.KeyEvent
-import androidx.appcompat.app.AlertDialog
-import org.fossify.commons.extensions.getAlertDialogBuilder
-import org.fossify.commons.extensions.getPublicContactSource
-import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.ensureBackgroundThread
-import org.fossify.contacts.R
 import org.fossify.contacts.activities.SimpleActivity
-import org.fossify.contacts.databinding.DialogImportContactsBinding
-import org.fossify.contacts.extensions.config
-import org.fossify.contacts.extensions.showContactSourcePicker
-import org.fossify.contacts.helpers.applyDpadFocusHighlight
 import org.fossify.contacts.helpers.VcfImporter
 import org.fossify.contacts.helpers.VcfImporter.ImportResult.IMPORT_FAIL
 
+/**
+ * Imports a vCard file straight into the phone's own contacts (the local phone account, seen by the dialer and
+ * SMS), without asking where to: the dialog only had the target picker, so it is skipped and toasts tell the result.
+ * Never into the app's private storage. The list reloads after the import (ContactsChanges.pending / callback).
+ */
 class ImportContactsDialog(val activity: SimpleActivity, val path: String, private val callback: (refreshView: Boolean) -> Unit) {
-    private var targetContactSource = ""
-    private var ignoreClicks = false
-
     init {
-        val binding = DialogImportContactsBinding.inflate(activity.layoutInflater).apply {
-            targetContactSource = activity.config.lastUsedContactSource
-            activity.getPublicContactSource(targetContactSource) {
-                importContactsTitle.setText(it)
-                if (it.isEmpty()) {
-                    ContactsHelper(activity).getContactSources {
-                        val localSource = it.firstOrNull { it.name == SMT_PRIVATE }
-                        if (localSource != null) {
-                            targetContactSource = localSource.name
-                            activity.runOnUiThread {
-                                importContactsTitle.setText(localSource.publicName)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // a D-pad stop that opens the source picker on OK, never a text field with a keyboard
-            importContactsTitle.apply {
-                isFocusable = true
-                isFocusableInTouchMode = false
-                showSoftInputOnFocus = false
-                isCursorVisible = false
-                inputType = InputType.TYPE_NULL
-                keyListener = null
-                applyDpadFocusHighlight()
-                setOnKeyListener { view, keyCode, event ->
-                    val isOk = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
-                    if (isOk && event.action == KeyEvent.ACTION_UP) {
-                        view.performClick()
-                    }
-                    isOk
-                }
-            }
-
-            importContactsTitle.setOnClickListener {
-                activity.showContactSourcePicker(targetContactSource) {
-                    targetContactSource = if (it == activity.getString(R.string.phone_storage_hidden)) SMT_PRIVATE else it
-                    activity.getPublicContactSource(it) {
-                        val title = if (it == "") activity.getString(R.string.phone_storage) else it
-                        importContactsTitle.setText(title)
-                    }
-                }
-            }
+        activity.toast(org.fossify.commons.R.string.importing)
+        ensureBackgroundThread {
+            val result = VcfImporter(activity).importContacts(path, getPhoneContactSource())
+            handleParseResult(result)
         }
+    }
 
-        activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok, null)
-            .setNegativeButton(org.fossify.commons.R.string.cancel, null)
-            .apply {
-                activity.setupDialogStuff(binding.root, this, R.string.import_contacts) { alertDialog ->
-                    alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        if (ignoreClicks) {
-                            return@setOnClickListener
-                        }
-
-                        ignoreClicks = true
-                        activity.toast(org.fossify.commons.R.string.importing)
-                        ensureBackgroundThread {
-                            val result = VcfImporter(activity).importContacts(path, targetContactSource)
-                            handleParseResult(result)
-                            alertDialog.dismiss()
-                        }
-                    }
-                }
-            }
+    /** The local phone account: some phones list it as an account called "Phone" (or of a local-phone type), else the null account. */
+    private fun getPhoneContactSource(): String {
+        val sources = ContactsHelper(activity).getDeviceContactSources()
+        val phoneAccount = sources.firstOrNull { it.name.isNotEmpty() && it.name.equals("phone", true) }
+            ?: sources.firstOrNull { it.type.contains("localphone", true) || it.type.contains("local.phone", true) }
+        return phoneAccount?.name ?: ""
     }
 
     private fun handleParseResult(result: VcfImporter.ImportResult) {
@@ -100,6 +37,8 @@ class ImportContactsDialog(val activity: SimpleActivity, val path: String, priva
                 else -> org.fossify.commons.R.string.importing_failed
             }
         )
-        callback(result != IMPORT_FAIL)
+        activity.runOnUiThread {
+            callback(result != IMPORT_FAIL)
+        }
     }
 }
