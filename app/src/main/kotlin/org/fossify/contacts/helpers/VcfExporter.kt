@@ -79,7 +79,8 @@ class VcfExporter {
                     val phoneNumber = Telephone(it.value)
                     phoneNumber.parameters.addType(getPhoneNumberTypeLabel(it.type, it.label))
                     if (it.isPrimary) {
-                        phoneNumber.parameters.addType(getPreferredType(1))
+                        // ez-vcard writes this per version: TYPE=pref in vCard 3, PREF=1 in vCard 4
+                        phoneNumber.pref = 1
                     }
                     card.addTelephoneNumber(phoneNumber)
                 }
@@ -245,6 +246,4 @@ class VcfExporter {
         StructuredPostal.TYPE_OTHER -> OTHER
         else -> label
     }
-
-    private fun getPreferredType(value: Int) = "$PREF=$value"
 }
