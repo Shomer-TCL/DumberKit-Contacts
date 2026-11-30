@@ -62,6 +62,15 @@ private val T9_KEYS = mapOf(
     'p' to '7', 'q' to '7', 'r' to '7', 's' to '7',
     't' to '8', 'u' to '8', 'v' to '8',
     'w' to '9', 'x' to '9', 'y' to '9', 'z' to '9',
+    // Hebrew, the usual Israeli keypad layout (final forms on the same key as the letter)
+    'ד' to '2', 'ה' to '2', 'ו' to '2',
+    'א' to '3', 'ב' to '3', 'ג' to '3',
+    'מ' to '4', 'ם' to '4', 'נ' to '4', 'ן' to '4',
+    'י' to '5', 'כ' to '5', 'ך' to '5', 'ל' to '5',
+    'ז' to '6', 'ח' to '6', 'ט' to '6',
+    'ר' to '7', 'ש' to '7', 'ת' to '7',
+    'צ' to '8', 'ץ' to '8', 'ק' to '8',
+    'ס' to '9', 'ע' to '9', 'פ' to '9', 'ף' to '9',
     ' ' to '0'
 )
 

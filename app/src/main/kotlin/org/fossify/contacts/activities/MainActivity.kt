@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.provider.ContactsContract
 import android.os.Looper
 import android.os.Handler
@@ -425,7 +426,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         return true
     }
 
-    private fun openSearch() {
+    private fun openSearch(firstDigit: Char? = null) {
         if (!isSearchOpen) {
             getAllFragments().forEach { it?.finishActMode() }
             binding.mainToolbar.beGone()
@@ -433,11 +434,21 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         }
 
         binding.mainSearchInput.apply {
-            setText("")
+            // T9 search (a digit pressed on the list): the field takes digits only, so the keypad keeps typing digits
+            // and they match names (2 = abc...) and phone numbers; the search button keeps the letter keyboard
+            inputType = if (firstDigit != null) {
+                InputType.TYPE_CLASS_PHONE
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            setText(firstDigit?.toString() ?: "")
+            setSelection(text.length)
             moveFocusOutOfList { requestFocus() }
-            showSearchKeyboard(this)
+            if (firstDigit == null) {
+                showSearchKeyboard(this)
+            }
         }
-        getCurrentFragment()?.onSearchQueryChanged("")
+        getCurrentFragment()?.onSearchQueryChanged(firstDigit?.toString() ?: "")
     }
 
     /** Connects the phone's keyboard (e.g. Traditional T9) right away, so it's active before the first key press. */
@@ -654,6 +665,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
             KeyEvent.KEYCODE_SEARCH -> {
                 openSearch()
+                return true
+            }
+
+            // T9 search: a digit on the contact list opens the search with that digit, no search button needed.
+            // Digits had no shortcut here (* = letters, # = SMS, Call = call), so nothing else changes.
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
+                if (inEditText || isSearchOpen || getCurrentFragment() is GroupsFragment || !(inList || inPager || inTopBar)) {
+                    return false
+                }
+                openSearch('0' + (event.keyCode - KeyEvent.KEYCODE_0))
                 return true
             }
 
