@@ -206,7 +206,7 @@
     <ID>TooGenericExceptionCaught:VcfExporter.kt$VcfExporter$e: Exception</ID>
     <ID>TooGenericExceptionCaught:VcfImporter.kt$VcfImporter$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ViewContactActivity.kt$ViewContactActivity$e: Exception</ID>
-    <ID>TooManyFunctions:Activity.kt$org.fossify.contacts.extensions.Activity.kt</ID>
+    <ID>TooManyFunctions:Activity.kt$com.shomer.contacts.extensions.Activity.kt</ID>
     <ID>TooManyFunctions:ContactActivity.kt$ContactActivity : SimpleActivity</ID>
     <ID>TooManyFunctions:ContactsAdapter.kt$ContactsAdapter : MyRecyclerViewAdapterOnPopupTextUpdateItemTouchHelperContract</ID>
     <ID>TooManyFunctions:EditContactActivity.kt$EditContactActivity : ContactActivity</ID>
@@ -235,7 +235,7 @@
     <ID>WildcardImport:ChangeSortingDialog.kt$import org.fossify.commons.helpers.*</ID>
     <ID>WildcardImport:ContactsAdapter.kt$import org.fossify.commons.extensions.*</ID>
     <ID>WildcardImport:ContactsAdapter.kt$import org.fossify.commons.helpers.*</ID>
-    <ID>WildcardImport:ContactsAdapter.kt$import org.fossify.contacts.helpers.*</ID>
+    <ID>WildcardImport:ContactsAdapter.kt$import com.shomer.contacts.helpers.*</ID>
     <ID>WildcardImport:Context.kt$import org.fossify.commons.extensions.*</ID>
     <ID>WildcardImport:Context.kt$import org.fossify.commons.helpers.*</ID>
     <ID>WildcardImport:CreateNewGroupDialog.kt$import org.fossify.commons.extensions.*</ID>
@@ -256,13 +256,13 @@
     <ID>WildcardImport:SelectGroupsDialog.kt$import org.fossify.commons.extensions.*</ID>
     <ID>WildcardImport:SettingsActivity.kt$import org.fossify.commons.extensions.*</ID>
     <ID>WildcardImport:SettingsActivity.kt$import org.fossify.commons.helpers.*</ID>
-    <ID>WildcardImport:SettingsActivity.kt$import org.fossify.contacts.extensions.*</ID>
+    <ID>WildcardImport:SettingsActivity.kt$import com.shomer.contacts.extensions.*</ID>
     <ID>WildcardImport:VcfExporter.kt$import ezvcard.property.*</ID>
     <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.commons.extensions.*</ID>
     <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.commons.helpers.*</ID>
     <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.commons.models.contacts.*</ID>
-    <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.contacts.databinding.*</ID>
-    <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.contacts.extensions.*</ID>
-    <ID>WildcardImport:ViewContactActivity.kt$import org.fossify.contacts.helpers.*</ID>
+    <ID>WildcardImport:ViewContactActivity.kt$import com.shomer.contacts.databinding.*</ID>
+    <ID>WildcardImport:ViewContactActivity.kt$import com.shomer.contacts.extensions.*</ID>
+    <ID>WildcardImport:ViewContactActivity.kt$import com.shomer.contacts.helpers.*</ID>
   </CurrentIssues>
 </SmellBaseline>

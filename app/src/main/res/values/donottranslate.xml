@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="package_name" translatable="false">com.dumberkit.contacts</string>
+    <string name="package_name" translatable="false">com.shomer.contacts</string>
     <!-- the app is called by the localized "Contacts" name everywhere -->
     <string name="app_name" translatable="false">@string/app_launcher_name</string>
 

@@ -24,7 +24,7 @@ fun hasSigningVars(): Boolean {
 
 base {
     // APK files are named dumberkit-contacts-<flavor>-<buildType>.apk
-    archivesName = "dumberkit-contacts"
+    archivesName = "shomer-contacts"
 }
 
 android {
@@ -123,7 +123,7 @@ android {
         )
     }
 
-    namespace = "org.fossify.contacts"
+    namespace = "com.shomer.contacts"
 
     lint {
         checkReleaseBuilds = false

@@ -1,28 +1,24 @@
-# DumberKit: Contacts
+# Shomer Contacts
+
 <img alt="Logo" src="graphics/icon.png" width="120" />
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://ko-fi.com/lbockaj)
+The contacts app of the **Shomer ROM** for the **TCL Flip 2** (4058G, Android 11, 240×320 screen, D-pad, no touch).
+Every screen, menu and dialog works with the keys alone: you move with the arrows, open things with OK, hold OK for
+more options, and the green Call key calls whoever is selected. Touch input is off inside the app by default.
 
-Most contact apps assume you have a touchscreen. On a keypad phone like the Qin F21, Dumber Mini or Doov R77 Pro
-that means fiddly floating buttons, things you can't reach with the D-pad and screens that don't fit. DumberKit:
-Contacts is built on [Fossify Contacts](https://github.com/FossifyOrg/Contacts) and reworked so that every screen,
-menu and dialog works with the keys alone, on a screen as small as 480×640.
+- Package name: `com.shomer.contacts` (debug builds: `com.shomer.contacts.debug`)
+- Based on [DumberKit: Contacts](https://github.com/lbockaj/DumberKit-Contacts), itself based on
+  [Fossify Contacts](https://github.com/FossifyOrg/Contacts)
+- Requires Android 8.0 (API 26) or newer
 
-You move with the arrows, open things with OK, hold OK for more options, and the green Call key calls whoever is
-selected. Touch is switched off inside the app, so nothing gets pressed by accident in your pocket.
-
-<div align="center">
-<img alt="Contact list" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="19%">
-<img alt="Contact details" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="19%">
-<img alt="Jump to letter" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="19%">
-<img alt="Search" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="19%">
-<img alt="Favorites" src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="19%">
-</div>
-
-## Using it with the keys
+## Keys
 
 The same few keys do the same things everywhere: **OK** opens or picks, **holding OK** shows what you can do with
 the selected item, **Menu** shows what you can do on the current screen and **Back** goes back.
+
+The **Menu** key below is Android's `KEYCODE_MENU`. The app has no handling of its own for the soft keys
+(`SOFT_LEFT` / `SOFT_RIGHT`): on a phone without a Menu key, the contact list's menu is reached with the *⋮ Menu*
+button in its top bar.
 
 ### Contact list
 
@@ -38,6 +34,7 @@ starts on the **Ab** button in the top bar, one press of ↓ takes you to the fi
 | **Call** (green key) | Call the selected contact |
 | **#** | Send an SMS to the selected contact |
 | **\*** | Jump to a letter (same as the *Ab* button) |
+| **0–9** | Search: opens the search with that digit; digits match names by T9 (2 = ABC … 9 = WXYZ, 0 = space, Hebrew letters on the Israeli keypad layout) and phone numbers |
 | **Menu** | New contact, sort, filter, dialer, settings, about |
 | **Back** | Back to the first contact; pressing it there leaves the app |
 
@@ -50,7 +47,8 @@ starts on the **Ab** button in the top bar, one press of ↓ takes you to the fi
 - **Search** – the magnifier in the top bar (or the phone's Search key) opens the search field with the keyboard
   ready. With [Traditional T9](https://github.com/sspanak/tt9) it starts in letter (ABC) mode, so you can type a
   name right away. Names that start with what you typed come first. **OK** or **↓** moves to the results, **Back**
-  closes the search. Typing on the list itself doesn't start a search, so a stray key press does nothing.
+  closes the search. A digit key pressed on the contacts or favorites list opens the search in digits mode (see
+  the table above).
 
 ### Contact details
 
@@ -113,47 +111,38 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
 - **Shown fields** – the phone numbers are shown under the names in the list; that and the other fields can be
   switched off in *Manage shown contact fields*.
 
-<div align="center">
-<img alt="Picking contacts" src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="19%">
-<img alt="Group" src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="19%">
-<img alt="Group menu" src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="19%">
-<img alt="Editing a contact" src="fastlane/metadata/android/en-US/images/phoneScreenshots/9.png" width="19%">
-<img alt="About" src="fastlane/metadata/android/en-US/images/phoneScreenshots/10.png" width="19%">
-</div>
-
-## What else it does
+### What else it does
 
 - Numbers are formatted for your country and the default number is marked with a small star.
-- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups.
+- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. An import goes
+  straight into the phone's own contacts (no target picker).
 - No ads, no tracking and no internet access. Your contacts stay in Android's own contact storage – on the phone,
   the SIM or your sync account – and other apps keep seeing them as usual.
 - Portrait only, sized for small screens, and translated into over 40 languages.
 
-## Install
-
-1. Download `dumberkit-contacts.apk` from the [latest release](../../releases/latest).
-2. Open it on the phone and allow installing apps from that source when Android asks.
-3. Start **Contacts** with the red icon and allow access to your contacts.
-
-Requires Android 8.0 or newer.
-
 ## Build
 
+Needs JDK 17 or newer and the Android SDK (compileSdk 36).
+
 ```bash
-./gradlew assembleFossRelease
+./gradlew assembleFossRelease   # APK: app/build/outputs/apk/foss/release/
 ```
 
-The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`), the APK
-ends up in `app/build/outputs/apk/foss/release/`. Debug builds are noticeably slower on low-end keypad phones,
-judge the speed on a release build.
+The release build is signed with the key from `keystore.properties` (see `keystore.properties_sample`) or the
+`SIGNING_*` environment variables; without either it comes out unsigned (`*-release-unsigned.apk`) and has to be
+signed before it can be installed. Debug builds are noticeably slower on low-end keypad phones; judge the speed on a
+release build.
 
 ## License
 
-DumberKit: Contacts is free software under the [GNU General Public License v3.0](LICENSE).
+GNU General Public License v3.0, see [LICENSE](LICENSE). See [NOTICE](NOTICE) for the upstream projects, the
+changes and the libraries the app uses.
 
 ## Credits
 
-The core of the app is [Fossify Contacts](https://github.com/FossifyOrg/Contacts) and its
-[Commons](https://github.com/FossifyOrg/Commons) library (GPL-3.0) – contact storage, editing, import/export, themes
-and translations come from there. DumberKit: Contacts is a modified version, reworked in 2026 for keypad navigation
-and small screens. Thanks to the Fossify team and its translators.
+- [Fossify Contacts](https://github.com/FossifyOrg/Contacts) and [Fossify Commons](https://github.com/FossifyOrg/Commons)
+  (GPL-3.0) by the Fossify team and its translators: contact storage, editing, import/export, themes and
+  translations.
+- [DumberKit: Contacts](https://github.com/lbockaj/DumberKit-Contacts) by Lukas (lbockaj) (GPL-3.0): the rework for
+  keypad phones.
+- Modified for the Shomer ROM by Shomer in 2026.
