@@ -124,11 +124,12 @@ private const val PAGE_STEP_DP = 60
  * Up/Down on a reading page (a ScrollView or NestedScrollView). The next focusable view that way takes the focus if it
  * is on screen or within one step of it; otherwise the page scrolls one fixed step (the scroll views clamp at top and
  * bottom). When the focused view has scrolled out of sight, the focus goes to a view on screen, or to the page
- * itself, so OK never acts on something that can't be seen. Returns false for other keys and when nothing moved.
+ * itself, so OK never acts on something that can't be seen. Returns false for other keys, when the focus is elsewhere and when nothing moved.
  */
 fun ViewGroup.pageStep(event: KeyEvent): Boolean {
     val up = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
-    if (event.action != KeyEvent.ACTION_DOWN || (!up && event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN)) {
+    // only while the focus is on this page (a top bar above it keeps its own arrows)
+    if (event.action != KeyEvent.ACTION_DOWN || (!up && event.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) || !hasFocus()) {
         return false
     }
 
