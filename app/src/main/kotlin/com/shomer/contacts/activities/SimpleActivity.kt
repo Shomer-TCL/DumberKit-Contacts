@@ -4,16 +4,28 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.view.KeyEvent
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.getColoredDrawableWithColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.helpers.KEY_PHONE
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.OkHold
 import com.shomer.contacts.helpers.KEY_MAILTO
 import com.shomer.contacts.helpers.LOCATION_CONTACTS_TAB
 import com.shomer.contacts.helpers.LOCATION_FAVORITES_TAB
 
 open class SimpleActivity : BaseSimpleActivity() {
+    private val okHold = OkHold()
+
+    // every screen: OK clicks on release, held OK runs the focused row's long-click (its actions) once
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (okHold.handle(event, currentFocus)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun getAppIconIDs() = arrayListOf(
         R.mipmap.ic_launcher_red,
         R.mipmap.ic_launcher_pink,

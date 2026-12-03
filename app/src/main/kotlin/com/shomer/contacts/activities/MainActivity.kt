@@ -42,6 +42,9 @@ import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.Group
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.stepRow
+import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityMainBinding
@@ -520,11 +523,12 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private fun topBarStart() = if (binding.mainLetters.visibility == View.VISIBLE) binding.mainLetters else binding.mainSearch
 
     private fun switchTab(delta: Int): Boolean {
-        val target = binding.viewPager.currentItem + delta
+        // wraps round: right on the last tab goes to the first, left on the first to the last
         val count = binding.viewPager.adapter?.count ?: 0
-        if (target !in 0 until count) {
+        if (count < 2) {
             return true
         }
+        val target = wrapIndex(binding.viewPager.currentItem, count, delta)
 
         // the focused row of the tab being left can't keep the focus, it would land on the top bar ("Ab" flashes);
         // the pager itself holds it until the new tab is shown
@@ -573,7 +577,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
         // reacting to keys
-        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (isMenuKey(event.keyCode)) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 showMoreMenu()
             }
@@ -616,6 +620,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     }
                 }
 
+                // one tab per press: a held arrow doesn't race through the tabs
+                if (event.repeatCount > 0) {
+                    return true
+                }
                 return switchTab(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
             }
 
@@ -631,6 +639,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                         focusTopBar()
                         return true
                     }
+                    return list.stepRow(-1)
                 } else if (inPager) {
                     focusTopBar()
                     return true
@@ -651,7 +660,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     focusCurrentList(0)
                     return true
                 }
-                return false
+                return inList && list!!.stepRow(1)
             }
 
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {

@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.view.KeyEvent
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.viewpager.widget.ViewPager
 import org.fossify.commons.databinding.BottomTablayoutItemBinding
 import org.fossify.commons.extensions.*
@@ -18,11 +20,14 @@ import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityInsertEditContactBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
+import com.shomer.contacts.dpad.stepRow
+import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.fragments.MyViewPagerFragment
 import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
 import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
+import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
 class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
@@ -87,6 +92,40 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         super.onResume()
         updateMenuColors()
         setupTabColors()
+    }
+
+    /**
+     * On a contact row: Left/Right switch between the Contacts and Favorites tabs, one tab per press and wrapping round
+     * (inside a favorites grid only from its first or last column); Up/Down move exactly one row.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val focused = currentFocus
+        val list = getCurrentFragment()?.getListView()
+        if (event.action == KeyEvent.ACTION_DOWN && focused != null && list != null && list.findContainingItemView(focused) != null) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val isLeft = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                    val grid = list.layoutManager as? GridLayoutManager
+                    val column = if (grid != null && grid.spanCount > 1) list.focusedAdapterPosition() % grid.spanCount else -1
+                    val insideGrid = column >= 0 && grid != null && (if (isLeft) column > 0 else column < grid.spanCount - 1)
+                    val count = binding.viewPager.adapter?.count ?: 0
+                    if (!insideGrid && count > 1) {
+                        if (event.repeatCount == 0) {
+                            binding.viewPager.currentItem = wrapIndex(binding.viewPager.currentItem, count, if (isLeft) -1 else 1)
+                            binding.viewPager.post { getCurrentFragment()?.focusContent(0) }
+                        }
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (list.stepRow(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)) {
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun setupOptionsMenu() {

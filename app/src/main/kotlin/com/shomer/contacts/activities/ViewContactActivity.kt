@@ -34,6 +34,8 @@ import com.shomer.contacts.databinding.*
 import com.shomer.contacts.dialogs.ChooseSocialDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.extensions.*
+import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.pageStep
 import com.shomer.contacts.helpers.*
 import java.util.Locale
 
@@ -398,7 +400,7 @@ class ViewContactActivity : ContactActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isBigPhotoShown = binding.contactPhotoBig.isVisible
-        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (isMenuKey(event.keyCode)) {
             // open on key up, otherwise the popup gets the key up and stops reacting to keys
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && contact != null) {
                 showMoreMenu()
@@ -414,6 +416,11 @@ class ViewContactActivity : ContactActivity() {
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && contact != null && !isBigPhotoShown) {
+            // up/down: next value if it's near, else scroll a fixed step (long notes, addresses)
+            if (binding.contactScrollview.pageStep(event)) {
+                return true
+            }
+
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CALL -> {
                     val number = getFocusedPhoneNumberView()

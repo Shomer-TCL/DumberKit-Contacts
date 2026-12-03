@@ -2,6 +2,7 @@ package com.shomer.contacts.activities
 
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.widget.LinearLayout
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.NavigationIcon
@@ -9,6 +10,7 @@ import org.fossify.commons.views.MyTextView
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
 import com.shomer.contacts.databinding.ActivityDpadAboutBinding
+import com.shomer.contacts.dpad.pageStep
 import com.shomer.contacts.helpers.dpadCompactTopBar
 
 /** App name, version, the keypad shortcuts and the license; the arrows scroll the page. */
@@ -45,6 +47,14 @@ class DpadAboutActivity : SimpleActivity() {
         updateTextColors(binding.aboutHolder)
         listOf(binding.aboutShortcutsLabel, binding.aboutLicenseLabel).forEach { it.setTextColor(getProperPrimaryColor()) }
         binding.aboutNestedScrollview.requestFocus()
+    }
+
+    // nothing on the page takes the focus: up/down scroll it a fixed step
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (binding.aboutNestedScrollview.pageStep(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun addShortcuts() {

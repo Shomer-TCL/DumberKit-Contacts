@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.View
 import android.widget.Toast
@@ -13,6 +14,7 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.RadioItem
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.pageStep
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.applyTouchInputSetting
 import com.shomer.contacts.helpers.dpadCompactTopBar
@@ -44,6 +46,14 @@ class SettingsActivity : SimpleActivity() {
         // it scrolls to the focused row, the last row ended up under the navigation bar
         setupEdgeToEdge(moveBottomSystem = listOf(binding.settingsNestedScrollview))
         setupMaterialScrollListener(binding.settingsNestedScrollview, binding.settingsAppbar)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // one row at a time, or a fixed scroll step where the next row is far
+        if (binding.settingsNestedScrollview.pageStep(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {

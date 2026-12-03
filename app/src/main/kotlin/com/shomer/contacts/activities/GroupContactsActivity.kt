@@ -22,6 +22,8 @@ import com.shomer.contacts.extensions.callContact
 import com.shomer.contacts.extensions.handleGenericContactClick
 import com.shomer.contacts.extensions.sendSmsToContact
 import com.shomer.contacts.extensions.viewContact
+import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.helpers.GROUP
 import com.shomer.contacts.helpers.LOCATION_GROUP_CONTACTS
 import com.shomer.contacts.helpers.makeRoundAddButton
@@ -78,7 +80,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // open the popup on key up, otherwise the popup receives the MENU key up and stops reacting to keys
-        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (isMenuKey(event.keyCode)) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
                 showMoreMenu()
             }
@@ -95,6 +97,13 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
 
                 KeyEvent.KEYCODE_POUND -> if (contact != null) {
                     sendSmsToContact(contact)
+                    return true
+                }
+
+                // exactly one row per press
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (contact != null &&
+                    binding.groupContactsList.stepRow(if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
+                ) {
                     return true
                 }
             }

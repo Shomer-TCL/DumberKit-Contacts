@@ -116,6 +116,7 @@ import org.fossify.commons.models.contacts.IM
 import org.fossify.commons.models.contacts.Organization
 import org.fossify.commons.views.MyAutoCompleteTextView
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.isMenuKey
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.findDuplicatesOfContact
@@ -579,7 +580,7 @@ class EditContactActivity : ContactActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+        if (isMenuKey(event.keyCode)) {
             // open on key up, otherwise the popup gets the key up and stops reacting to keys
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && contact != null) {
                 showDpadMenu()
