@@ -21,6 +21,8 @@ import org.fossify.commons.extensions.baseConfig
 import org.fossify.commons.extensions.checkAppIconColor
 import org.fossify.commons.helpers.IS_SYSTEM_THEME_ENABLED
 import org.fossify.commons.helpers.PREFS_KEY
+import org.fossify.commons.helpers.BACKGROUND_COLOR
+import org.fossify.commons.helpers.TEXT_COLOR
 import org.fossify.commons.helpers.SHOW_PHONE_NUMBERS
 import org.fossify.commons.helpers.SIDELOADING_FALSE
 import org.fossify.commons.activities.CustomizationActivity
@@ -36,6 +38,7 @@ class App : FossifyApp() {
         super.onCreate()
         useRedIconByDefault()
         useSystemThemeByDefault()
+        dropOldDefaultColors()
         showPhoneNumbersByDefault()
         // Commons calls any build without one of its unused images (removed by the release shrinker) a "fake version"
         // and sends people to its website; this app is built from its own source on purpose
@@ -110,6 +113,23 @@ class App : FossifyApp() {
         if (!prefs.contains(IS_SYSTEM_THEME_ENABLED)) {
             baseConfig.isSystemThemeEnabled = true
         }
+    }
+
+    /**
+     * The default look is now the Shomer dark slate (shomer_colors.xml). Saved colors that are exactly Commons' old
+     * dark defaults were never picked by hand, so they are dropped once and the new defaults show; others stay.
+     */
+    private fun dropOldDefaultColors() {
+        val prefs = getSharedPreferences(PREFS_KEY, MODE_PRIVATE)
+        if (prefs.getBoolean("shomer_modern_default_checked", false)) {
+            return
+        }
+
+        val editor = prefs.edit().putBoolean("shomer_modern_default_checked", true)
+        if (prefs.getInt(BACKGROUND_COLOR, 0) == 0xFF161616.toInt() && prefs.getInt(TEXT_COLOR, 0xFFEEEEEE.toInt()) == 0xFFEEEEEE.toInt()) {
+            editor.remove(BACKGROUND_COLOR).remove(TEXT_COLOR)
+        }
+        editor.apply()
     }
 
     /** The list shows the phone numbers under the names unless turned off in the settings. */
