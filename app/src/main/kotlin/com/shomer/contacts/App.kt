@@ -30,6 +30,7 @@ import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ignoreTouches
 import com.shomer.contacts.helpers.keepIconColorWithThemes
 import com.shomer.contacts.helpers.removeModdedAppWarning
+import com.shomer.contacts.dpad.installSoftKeys
 
 private const val ICON_ALIASES_MIGRATED = "dumberkit_red_icon_v3"
 
@@ -50,6 +51,8 @@ class App : FossifyApp() {
             override fun onActivityResumed(activity: Activity) {
                 // keys only: touches are ignored in every screen of the app
                 activity.ignoreTouches()
+                // TCL Flip 2: soft-key label bar on every screen, right soft key = Back
+                installSoftKeys(activity)
                 // DumberKit #1: the system permission prompt pauses and resumes the screen without a new onStart, and
                 // on first run the fake-version warning comes up behind it, so clear it here too, now and once drawn
                 activity.removeModdedAppWarning()
