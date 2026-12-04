@@ -2,4 +2,7 @@
 <resources>
     <item name="dpad_number_shown" type="id" />
     <item name="dpad_number_original" type="id" />
+    <item name="dpad_softkey_bar" type="id" />
+    <item name="dpad_softkey_left" type="id" />
+    <item name="dpad_softkey_right" type="id" />
 </resources>

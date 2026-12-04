@@ -16,9 +16,8 @@ more options, and the green Call key calls whoever is selected. Touch input is o
 The same few keys do the same things everywhere: **OK** opens or picks, **holding OK** shows what you can do with
 the selected item, **Menu** shows what you can do on the current screen and **Back** goes back.
 
-The **Menu** key below is Android's `KEYCODE_MENU`. The app has no handling of its own for the soft keys
-(`SOFT_LEFT` / `SOFT_RIGHT`): on a phone without a Menu key, the contact list's menu is reached with the *⋮ Menu*
-button in its top bar.
+The **Menu** key below is Android's `KEYCODE_MENU` or the **left soft key** (`SOFT_LEFT`); the **right soft key**
+(`SOFT_RIGHT`) is **Back**. Every screen shows a bar at the bottom naming what the two soft keys do there.
 
 ### Contact list
 
