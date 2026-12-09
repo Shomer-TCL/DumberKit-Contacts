@@ -83,13 +83,6 @@
 
         <activity
             android:screenOrientation="portrait"
-            android:name=".activities.DpadAboutActivity"
-            android:exported="false"
-            android:label="@string/about"
-            android:parentActivityName=".activities.MainActivity" />
-
-        <activity
-            android:screenOrientation="portrait"
             android:name=".activities.SettingsActivity"
             android:configChanges="orientation"
             android:exported="true"

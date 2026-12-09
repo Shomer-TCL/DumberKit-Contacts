@@ -423,7 +423,6 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             R.id.column_count -> changeColumnCount()
             R.id.create_new -> getCurrentFragment()?.fabClicked()
             R.id.settings -> launchSettings()
-            R.id.about -> launchAbout()
             else -> return false
         }
         return true
@@ -970,10 +969,6 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     /** Unlike Commons' hideKeyboard() this keeps the focus, which would otherwise flash on the top bar's "+". */
     private fun hideKeyboardKeepingFocus() {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
-    }
-
-    private fun launchAbout() {
-        startActivity(Intent(this, DpadAboutActivity::class.java))
     }
 
     override fun refreshContacts(refreshTabsMask: Int) {

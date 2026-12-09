@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.widget.TextView
-import com.shomer.contacts.activities.DpadAboutActivity
 import com.shomer.contacts.activities.EditContactActivity
 import com.shomer.contacts.activities.MainActivity
 import com.shomer.contacts.activities.SettingsActivity
@@ -64,7 +63,6 @@ class FlipSoftKeysTest {
 
     @Test fun main() = shot(open(MainActivity::class.java), "contacts-list")
     @Test fun settings() = shot(open(SettingsActivity::class.java), "settings")
-    @Test fun about() = shot(open(DpadAboutActivity::class.java), "about")
     @Test fun newContact() = shot(open(EditContactActivity::class.java), "new-contact")
 
     // AFTER-ONLY
