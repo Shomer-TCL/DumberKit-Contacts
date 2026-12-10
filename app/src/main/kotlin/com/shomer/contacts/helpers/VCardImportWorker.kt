@@ -45,7 +45,9 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
             val contacts = try { importer.read(file) } catch (_: Exception) {
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
-            if (contacts.isEmpty() || contacts.size < status.checkpoint.next) {
+            if (contacts.isEmpty() || contacts.size > MAX_VCARD_IMPORT_CONTACTS ||
+                (status.total != 0 && status.total != contacts.size) || !status.checkpoint.isConsistent(contacts.size)
+            ) {
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
             val source = phoneContactSource(applicationContext)

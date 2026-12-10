@@ -4,7 +4,6 @@ import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.contacts.R
@@ -20,6 +19,7 @@ class ExportContactsDialog(
     private val callback: (file: File, ignoredContactSources: HashSet<String>) -> Unit
 ) {
     private var ignoreClicks = false
+    private var closed = false
     private var realPath = if (path.isEmpty()) activity.internalStoragePath else path
     private var contactSources = ArrayList<ContactSource>()
     private var contacts = ArrayList<Contact>()
@@ -44,15 +44,21 @@ class ExportContactsDialog(
             }
 
             ContactsHelper(activity).getContactSources { contactSources ->
-                contactSources.mapTo(this@ExportContactsDialog.contactSources) { it.copy() }
-                isContactSourcesReady = true
-                processDataIfReady(this)
+                activity.runOnUiThread {
+                    if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    contactSources.mapTo(this@ExportContactsDialog.contactSources) { it.copy() }
+                    isContactSourcesReady = true
+                    processDataIfReady(this)
+                }
             }
 
             ContactsHelper(activity).getContacts(getAll = true) { contacts ->
-                contacts.mapTo(this@ExportContactsDialog.contacts) { it.copy() }
-                isContactsReady = true
-                processDataIfReady(this)
+                activity.runOnUiThread {
+                    if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    contacts.mapTo(this@ExportContactsDialog.contacts) { it.copy() }
+                    isContactsReady = true
+                    processDataIfReady(this)
+                }
             }
         }
 
@@ -61,6 +67,7 @@ class ExportContactsDialog(
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.export_contacts) { alertDialog ->
+                    alertDialog.setOnDismissListener { closed = true }
                     binding.exportContactsFilename.moveFocusOnUpDown()
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         if (binding.exportContactsList.adapter == null || ignoreClicks) {
@@ -78,16 +85,14 @@ class ExportContactsDialog(
                                 }
 
                                 ignoreClicks = true
-                                ensureBackgroundThread {
-                                    activity.config.lastExportPath = file.absolutePath.getParentPath()
-                                    val selectedSources = (binding.exportContactsList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
-                                    val ignoredSources = contactSources
-                                        .filter { !selectedSources.contains(it) }
-                                        .map { it.getFullIdentifier() }
-                                        .toHashSet()
-                                    callback(file, ignoredSources)
-                                    alertDialog.dismiss()
-                                }
+                                activity.config.lastExportPath = file.absolutePath.getParentPath()
+                                val selectedSources = (binding.exportContactsList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
+                                val ignoredSources = contactSources
+                                    .filter { !selectedSources.contains(it) }
+                                    .map { it.getFullIdentifier() }
+                                    .toHashSet()
+                                alertDialog.dismiss()
+                                callback(file, ignoredSources)
                             }
 
                             else -> activity.toast(org.fossify.commons.R.string.invalid_name)

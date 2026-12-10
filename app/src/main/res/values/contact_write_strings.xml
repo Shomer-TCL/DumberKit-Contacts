@@ -1,0 +1,11 @@
+<resources>
+    <string name="contact_write_permission_required">Allow Contacts access to make changes in this account.</string>
+    <string name="contact_unavailable">This contact is no longer available.</string>
+    <string name="contact_favorite_failed">Could not update this contact’s favorite status.</string>
+    <string name="contact_ringtone_failed">Could not update this contact’s ringtone.</string>
+    <string name="contact_save_failed">Could not save the contact. Your changes are still here.</string>
+    <string name="contact_move_without_groups">Group memberships do not move between accounts. Move this contact without its groups?</string>
+    <string name="contact_move_copy_only">A copy was saved, but the original could not be removed. Check both accounts before trying again.</string>
+    <string name="contact_delete_failed">Could not delete the contact.</string>
+    <string name="contact_delete_partial">Some copies were deleted. Check the remaining accounts.</string>
+</resources>

@@ -1,0 +1,57 @@
+package com.shomer.contacts.dpad
+
+import android.view.KeyEvent
+
+internal fun isFreshContactPress(action: Int, repeatCount: Int, cancelled: Boolean) =
+    action == KeyEvent.ACTION_DOWN && repeatCount == 0 && !cancelled
+
+/** Tracks the search editor's complete OK press without forwarding its release to a result row. */
+internal class ContactPress {
+    data class Identity(val key: Int, val downTime: Long, val device: Int)
+    enum class End { IGNORE, CONSUMED, CONFIRM }
+    private var active: Identity? = null
+
+    fun begin(identity: Identity) { active = identity }
+    fun consumes(identity: Identity) = active == identity
+    fun cancel() { active = null }
+
+    fun release(identity: Identity, cancelled: Boolean, stillInEditor: Boolean): End {
+        if (!consumes(identity)) return End.IGNORE
+        cancel()
+        return if (!cancelled && stillInEditor) End.CONFIRM else End.CONSUMED
+    }
+}
+
+/** Protects auxiliary screens against a held/released OK operating on a different focused view. */
+internal class FocusedContactPress<T : Any> {
+    enum class Result { PASS, CONSUME, CLICK, HOLD }
+
+    private var active: ContactPress.Identity? = null
+    private var target: T? = null
+    private var held = false
+
+    fun handle(key: ContactPress.Identity, action: Int, repeat: Int, cancelled: Boolean, current: T?): Result {
+        if (isFreshContactPress(action, repeat, cancelled)) {
+            active = if (current != null) key else null
+            target = current
+            held = false
+            return if (current != null) Result.CONSUME else Result.PASS
+        }
+        if (active != key) return if (current != null) Result.CONSUME else Result.PASS
+
+        // Once a repeat sees another focused view, do not act when focus comes back either.
+        if (current !== target || cancelled) target = null
+        val sameTarget = target != null && current === target
+        if (action == KeyEvent.ACTION_UP) {
+            val click = sameTarget && !held
+            active = null
+            target = null
+            return if (click) Result.CLICK else Result.CONSUME
+        }
+        if (action == KeyEvent.ACTION_DOWN && repeat > 0 && sameTarget && !held) {
+            held = true
+            return Result.HOLD
+        }
+        return Result.CONSUME
+    }
+}

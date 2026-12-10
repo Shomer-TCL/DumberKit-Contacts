@@ -35,46 +35,19 @@ fun wrapIndex(current: Int, count: Int, delta: Int) = if (count <= 0) 0 else ((c
  * never clicks.
  */
 class OkHold {
-    private var pressed = false
-    private var held = false
+    private val press = FocusedContactPress<View>()
 
     fun handle(event: KeyEvent, focused: View?): Boolean {
-        if (!isOk(event.keyCode)) {
-            return false
-        }
+        if (!isOk(event.keyCode)) return false
 
-        val handles = focused != null && focused !is EditText && focused.isEnabled && (focused.isClickable || focused.isLongClickable)
-        if (!handles) {
-            if (event.action == KeyEvent.ACTION_UP) {
-                pressed = false
-                held = false
-            }
-            return false
+        val eligible = focused?.takeIf { it !is EditText && it.isEnabled && (it.isClickable || it.isLongClickable) }
+        val identity = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
+        return when (press.handle(identity, event.action, event.repeatCount, event.isCanceled, eligible)) {
+            FocusedContactPress.Result.PASS -> false
+            FocusedContactPress.Result.CONSUME -> true
+            FocusedContactPress.Result.CLICK -> { eligible?.performClick(); true }
+            FocusedContactPress.Result.HOLD -> { eligible?.performLongClick(); true }
         }
-
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (event.repeatCount == 0) {
-                    pressed = true
-                    held = false
-                } else if (pressed && !held) {
-                    held = true
-                    focused!!.performLongClick()
-                }
-                return true
-            }
-
-            KeyEvent.ACTION_UP -> {
-                val click = pressed && !held && !event.isCanceled
-                pressed = false
-                held = false
-                if (click) {
-                    focused!!.performClick()
-                }
-                return true
-            }
-        }
-        return false
     }
 }
 
@@ -105,17 +78,9 @@ fun RecyclerView.stepRow(delta: Int): Boolean {
     // offsets are measured from the top padding
     val rowHeight = findViewHolderForAdapterPosition(current)?.itemView?.height ?: 0
     val offset = if (delta < 0) 0 else (height - paddingTop - paddingBottom - rowHeight).coerceAtLeast(0)
-    manager.scrollToPositionWithOffset(target, offset)
-    // runs after the layout the scroll asked for
-    post {
-        val laidOut = findViewHolderForAdapterPosition(target)?.itemView
-        if (laidOut != null) {
-            laidOut.requestFocus()
-        } else {
-            focusItem(target)
-        }
-    }
-    return true
+    return focusItem(target, waitForLayout = true, scroll = {
+        manager.scrollToPositionWithOffset(it, offset)
+    })
 }
 
 private const val PAGE_STEP_DP = 60

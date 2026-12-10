@@ -9,7 +9,6 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import ezvcard.Ezvcard
 import ezvcard.VCard
-import ezvcard.util.PartialDate
 import org.fossify.commons.extensions.getCachePhoto
 import org.fossify.commons.extensions.groupsDB
 import org.fossify.commons.extensions.normalizePhoneNumber
@@ -26,8 +25,6 @@ import org.fossify.commons.models.contacts.Organization
 import com.shomer.contacts.extensions.getCachePhotoUri
 import java.io.File
 import java.io.FileOutputStream
-import java.net.URLDecoder
-import java.time.LocalDate
 import java.util.Locale
 
 /** Converts and writes one contact at a time, without retaining an Activity. */
@@ -46,20 +43,19 @@ internal class VcfImporter(private val context: Context) {
 
         val phoneNumbers = ArrayList<PhoneNumber>()
         ezContact.telephoneNumbers.forEach {
-            val number = it.text
-            val type = getPhoneNumberTypeId(
-                type = it.types.firstOrNull()?.value ?: MOBILE,
-                subtype = it.types.getOrNull(1)?.value
-            )
-            val label = if (type == Phone.TYPE_CUSTOM) {
-                it.types.firstOrNull()?.value ?: ""
-            } else {
-                ""
-            }
+            val number = VCardFields.telephone(it) ?: return@forEach
+            val typeValues = it.types.map { type -> type.value }
+            val types = VCardFields.types(typeValues)
+            val fax = types.any { type -> type.equals(FAX, ignoreCase = true) }
+            val typeName = types.firstOrNull { type -> !type.equals(FAX, ignoreCase = true) }
+                ?: if (fax) FAX else CELL
+            val type = getPhoneNumberTypeId(typeName, if (fax) FAX else null)
+            val label = if (type == Phone.TYPE_CUSTOM) typeName else ""
 
-            // vCard 4 marks it with PREF=1, vCard 3 with a plain PREF among the types
-            val preferred = getPreferredValue(it.types.lastOrNull()?.value) == 1 ||
-                it.pref == 1 || it.types.any { type -> type.value.equals(PREF, ignoreCase = true) }
+            // vCard 4 marks it with PREF=1, vCard 3 with a plain PREF among the types.
+            val preferred = it.pref == 1 || typeValues.any { value ->
+                value.equals(PREF, ignoreCase = true) || value.equals("PREF=1", ignoreCase = true)
+            }
             phoneNumbers.add(
                 PhoneNumber(
                     value = number,
@@ -73,8 +69,8 @@ internal class VcfImporter(private val context: Context) {
 
         val emails = ArrayList<Email>()
         ezContact.emails.forEach {
-            val email = it.value
-            val type = getEmailTypeId(it.types.firstOrNull()?.value ?: HOME)
+            val email = it.value?.takeIf(String::isNotBlank) ?: return@forEach
+            val type = getEmailTypeId(VCardFields.types(it.types.map { type -> type.value }).firstOrNull() ?: HOME)
             val label = if (type == CommonDataKinds.Email.TYPE_CUSTOM) {
                 it.types.firstOrNull()?.value ?: ""
             } else {
@@ -89,7 +85,7 @@ internal class VcfImporter(private val context: Context) {
         val addresses = ArrayList<Address>()
         ezContact.addresses.forEach {
             var address = it.streetAddress ?: ""
-            val type = getAddressTypeId(it.types.firstOrNull()?.value ?: HOME)
+            val type = getAddressTypeId(VCardFields.types(it.types.map { type -> type.value }).firstOrNull() ?: HOME)
             val label = if (type == StructuredPostal.TYPE_CUSTOM) {
                 it.types.firstOrNull()?.value ?: ""
             } else {
@@ -123,6 +119,7 @@ internal class VcfImporter(private val context: Context) {
             }
 
             address = address.trim()
+            if (address.isEmpty()) address = listOf(pobox, neighborhood).filter(String::isNotBlank).joinToString(", ")
             if (address.isNotEmpty()) {
                 addresses.add(
                     Address(
@@ -142,34 +139,11 @@ internal class VcfImporter(private val context: Context) {
         }
 
         val events = ArrayList<Event>()
-        ezContact.anniversaries.forEach { anniversary ->
-            val event = if (anniversary.date != null) {
-                Event(
-                    formatDateToDayCode(LocalDate.from(anniversary.date)),
-                    CommonDataKinds.Event.TYPE_ANNIVERSARY
-                )
-            } else {
-                Event(
-                    formatPartialDateToDayCode(anniversary.partialDate),
-                    CommonDataKinds.Event.TYPE_ANNIVERSARY
-                )
-            }
-            events.add(event)
+        ezContact.anniversaries.forEach { event ->
+            VCardFields.date(event)?.let { events.add(Event(it, CommonDataKinds.Event.TYPE_ANNIVERSARY)) }
         }
-
-        ezContact.birthdays.forEach { birthday ->
-            val event = if (birthday.date != null) {
-                Event(
-                    formatDateToDayCode(LocalDate.from(birthday.date)),
-                    CommonDataKinds.Event.TYPE_BIRTHDAY
-                )
-            } else {
-                Event(
-                    formatPartialDateToDayCode(birthday.partialDate),
-                    CommonDataKinds.Event.TYPE_BIRTHDAY
-                )
-            }
-            events.add(event)
+        ezContact.birthdays.forEach { event ->
+            VCardFields.date(event)?.let { events.add(Event(it, CommonDataKinds.Event.TYPE_BIRTHDAY)) }
         }
 
         val starred = 0
@@ -179,7 +153,7 @@ internal class VcfImporter(private val context: Context) {
         val company = ezContact.organization?.values?.firstOrNull() ?: ""
         val jobPosition = ezContact.titles?.firstOrNull()?.value ?: ""
         val organization = Organization(company, jobPosition)
-        val websites = ezContact.urls.map { it.value } as ArrayList<String>
+        val websites = ArrayList(ezContact.urls.mapNotNull { it.value?.takeIf(String::isNotBlank) })
         val photoData = ezContact.photos.firstOrNull()?.data
         val photo = photoData?.let(::decodeContactPhoto)
         val thumbnailUri = savePhoto(photo)
@@ -191,31 +165,20 @@ internal class VcfImporter(private val context: Context) {
 
         val IMs = ArrayList<IM>()
         ezContact.impps.forEach {
-            val typeString = it.uri.scheme
-            val value = URLDecoder.decode(
-                it.uri.toString().substring(it.uri.scheme.length + 1),
-                "UTF-8"
-            )
+            val (typeString, value) = VCardFields.im(it.uri) ?: return@forEach
             val type = when {
                 it.isAim -> Im.PROTOCOL_AIM
                 it.isYahoo -> Im.PROTOCOL_YAHOO
                 it.isMsn -> Im.PROTOCOL_MSN
                 it.isIcq -> Im.PROTOCOL_ICQ
                 it.isSkype -> Im.PROTOCOL_SKYPE
-                typeString == HANGOUTS -> Im.PROTOCOL_GOOGLE_TALK
-                typeString == QQ -> Im.PROTOCOL_QQ
-                typeString == JABBER -> Im.PROTOCOL_JABBER
+                typeString.equals(HANGOUTS, true) -> Im.PROTOCOL_GOOGLE_TALK
+                typeString.equals(QQ, true) -> Im.PROTOCOL_QQ
+                typeString.equals(JABBER, true) -> Im.PROTOCOL_JABBER
                 else -> Im.PROTOCOL_CUSTOM
             }
 
-            val label = if (type == Im.PROTOCOL_CUSTOM) {
-                URLDecoder.decode(
-                    typeString,
-                    "UTF-8"
-                )
-            } else {
-                ""
-            }
+            val label = if (type == Im.PROTOCOL_CUSTOM) typeString else ""
             val IM = IM(value, type, label)
             IMs.add(IM)
         }
@@ -264,23 +227,6 @@ internal class VcfImporter(private val context: Context) {
         return ContactsHelper(context).insertContact(contact)
     }
 
-    private fun formatDateToDayCode(date: LocalDate): String {
-        if (date.year == 1900) {
-            // for backward compatibility with old exports
-            return "--%02d-%02d".format(date.monthValue, date.dayOfMonth)
-        }
-
-        return "%04d-%02d-%02d".format(
-            date.year, date.monthValue, date.dayOfMonth
-        )
-    }
-
-    private fun formatPartialDateToDayCode(partialDate: PartialDate): String {
-        return "--%02d-%02d".format(
-            partialDate.month, partialDate.date
-        )
-    }
-
     private fun getContactGroups(ezContact: VCard): ArrayList<Group> {
         val groups = ArrayList<Group>()
         if (ezContact.categories != null) {
@@ -289,7 +235,7 @@ internal class VcfImporter(private val context: Context) {
             if (groupNames != null) {
                 val storedGroups = ContactsHelper(context).getStoredGroupsSync()
 
-                groupNames.forEach {
+                VCardFields.groups(groupNames).forEach {
                     val groupName = it
                     val storedGroup = storedGroups.firstOrNull { it.title == groupName }
 
@@ -308,10 +254,10 @@ internal class VcfImporter(private val context: Context) {
     }
 
     private fun getPhoneNumberTypeId(type: String, subtype: String?) =
-        when (type.uppercase(Locale.getDefault())) {
+        when (type.uppercase(Locale.ROOT)) {
             CELL -> Phone.TYPE_MOBILE
             HOME -> {
-                if (subtype?.uppercase(Locale.getDefault()) == FAX) {
+                if (subtype?.uppercase(Locale.ROOT) == FAX) {
                     Phone.TYPE_FAX_HOME
                 } else {
                     Phone.TYPE_HOME
@@ -319,7 +265,7 @@ internal class VcfImporter(private val context: Context) {
             }
 
             WORK -> {
-                if (subtype?.uppercase(Locale.getDefault()) == FAX) {
+                if (subtype?.uppercase(Locale.ROOT) == FAX) {
                     Phone.TYPE_FAX_WORK
                 } else {
                     Phone.TYPE_WORK
@@ -335,7 +281,7 @@ internal class VcfImporter(private val context: Context) {
             else -> Phone.TYPE_CUSTOM
         }
 
-    private fun getEmailTypeId(type: String) = when (type.uppercase(Locale.getDefault())) {
+    private fun getEmailTypeId(type: String) = when (type.uppercase(Locale.ROOT)) {
         HOME -> CommonDataKinds.Email.TYPE_HOME
         WORK -> CommonDataKinds.Email.TYPE_WORK
         MOBILE -> CommonDataKinds.Email.TYPE_MOBILE
@@ -343,7 +289,7 @@ internal class VcfImporter(private val context: Context) {
         else -> CommonDataKinds.Email.TYPE_CUSTOM
     }
 
-    private fun getAddressTypeId(type: String) = when (type.uppercase(Locale.getDefault())) {
+    private fun getAddressTypeId(type: String) = when (type.uppercase(Locale.ROOT)) {
         HOME -> StructuredPostal.TYPE_HOME
         WORK -> StructuredPostal.TYPE_WORK
         OTHER -> StructuredPostal.TYPE_OTHER
@@ -375,13 +321,4 @@ internal class VcfImporter(private val context: Context) {
         return ""
     }
 
-    private fun getPreferredValue(type: String?): Int {
-        if (type != null) {
-            if (type.startsWith("$PREF=".lowercase())) {
-                return type.split("=")[1].toInt()
-            }
-        }
-
-        return -1
-    }
 }

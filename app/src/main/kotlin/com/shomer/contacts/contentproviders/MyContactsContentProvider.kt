@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Binder
+import android.os.Process
 import com.google.gson.Gson
 import org.fossify.commons.helpers.LocalContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
@@ -14,7 +16,7 @@ class MyContactsContentProvider : ContentProvider() {
     override fun insert(uri: Uri, contentValues: ContentValues?) = null
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
-        if (context == null || !context!!.config.showPrivateContacts) {
+        if (context == null || !PrivateContactVisibility.allowsRead(Binder.getCallingUid(), Process.myUid(), context!!.config.sharePrivateContactsExternally)) {
             return null
         } else {
             val matrixCursor = MatrixCursor(
@@ -53,9 +55,15 @@ class MyContactsContentProvider : ContentProvider() {
 
     override fun onCreate() = true
 
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 1
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     override fun getType(uri: Uri) = ""
+}
+
+/** The manifest checks the caller's Contacts permission; the preference gates only cross-app reads. */
+internal object PrivateContactVisibility {
+    fun allowsRead(callerUid: Int, appUid: Int, sharingEnabled: Boolean): Boolean =
+        callerUid == appUid || sharingEnabled
 }

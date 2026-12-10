@@ -145,13 +145,18 @@ internal class VCardImportJobs private constructor(private val app: Context) {
 
     private fun load(): ImportStatus? {
         val id = preferences.getString("id", null) ?: return null
-        val phase = runCatching { ImportPhase.valueOf(preferences.getString("phase", "")!!) }.getOrNull() ?: return null
-        return ImportStatus(
-            id, phase, preferences.getInt("total", 0),
-            ImportCheckpoint(
+        val known = runCatching {
+            require(UUID.fromString(id).toString() == id)
+            val phase = ImportPhase.valueOf(preferences.getString("phase", "").orEmpty())
+            val total = preferences.getInt("total", 0)
+            val checkpoint = ImportCheckpoint(
                 preferences.getInt("next", 0), preferences.getInt("imported", 0), preferences.getInt("failed", 0),
                 preferences.getInt("uncertain", 0), preferences.getBoolean("writing", false),
-            ),
-        )
+            )
+            require(total <= MAX_VCARD_IMPORT_CONTACTS && checkpoint.isConsistent(total))
+            ImportStatus(id, phase, total, checkpoint)
+        }
+        // Stop corrupted jobs. Do not resume from an untrusted index or leave the UI blocked.
+        return known.getOrElse { ImportStatus("", ImportPhase.CANNOT_START) }
     }
 }

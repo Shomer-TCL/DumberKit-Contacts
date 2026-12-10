@@ -27,7 +27,6 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.viewpager.widget.ViewPager
-import androidx.core.view.doOnNextLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import me.grantland.widget.AutofitHelper
@@ -40,10 +39,12 @@ import org.fossify.commons.helpers.*
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.Release
 import org.fossify.commons.models.contacts.Contact
-import org.fossify.commons.models.contacts.Group
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.isOk
+import com.shomer.contacts.dpad.ContactPress
+import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.helpers.dpadPopupMenu
@@ -66,6 +67,7 @@ import com.shomer.contacts.helpers.ALL_TABS_MASK
 import com.shomer.contacts.helpers.ContactsChanges
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.focusItem
+import com.shomer.contacts.helpers.cancelDpadFocusRetry
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.tabsList
 import com.shomer.contacts.interfaces.RefreshContactsListener
@@ -85,17 +87,28 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
      * After creating or deleting a group: the group list is loaded on its own, a bit after the contacts, so the focus
      * goes to the new group (or back into the list / onto "Create group") only once it's there, not to the top bar.
      */
-    fun focusPendingGroup(groups: List<Group>) {
+    fun focusPendingGroup() {
         val title = focusGroupAfterRefresh ?: return
         focusGroupAfterRefresh = null
         val fragment = findViewById<GroupsFragment>(R.id.groups_fragment) ?: return
+        val request = focusNavigation
         fragment.post {
-            val position = groups.indexOfFirst { it.title == title }
+            if (request != focusNavigation || getCurrentFragment() !== fragment || !hasWindowFocus()) return@post
+            val currentGroups = (fragment.getListView().adapter as? com.shomer.contacts.adapters.GroupsAdapter)?.groups.orEmpty()
+            val position = currentGroups.indexOfFirst { it.title == title }
             fragment.focusContent(position)
         }
     }
     private var pausedListPosition = -1
     private var allowLeavingList = false
+    private var focusNavigation = 0L
+    private var searchKeyboardGeneration = 0L
+    private val searchPress = ContactPress()
+
+    private fun cancelDeferredFocus() {
+        focusNavigation++
+        binding.root.cancelDpadFocusRetry()
+    }
     private var contactsChanged = false
     private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -221,6 +234,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun onPause() {
+        cancelDeferredFocus()
+        searchPress.cancel()
+        searchKeyboardGeneration++
         super.onPause()
         storeStateVariables()
         config.lastUsedViewPagerPage = binding.viewPager.currentItem
@@ -256,26 +272,23 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     /** Focuses the contact at [position], scrolled to the top of the list unless it's fully on screen already. */
     private fun focusContactAt(list: RecyclerView, position: Int) {
+        if (list !== getCurrentFragment()?.getListView() || position !in 0 until (list.adapter?.itemCount ?: 0)) return
+        cancelDeferredFocus()
         val holder = list.findViewHolderForAdapterPosition(position)?.itemView
         val fullyShown = holder != null && holder.top >= 0 && holder.bottom <= list.height
-        // laid out, or the first one just above the screen: focusing it scrolls it fully into view
         if (holder != null && (fullyShown || position == 0)) {
             holder.requestFocus()
             return
         }
 
-        // a jump recycles the focused row, the focus would land on the top bar ("+" flashes) and keepFocusInList
-        // would pull it back to the old row; the list itself holds the focus meanwhile
         val wasFocusable = list.isFocusable
         list.isFocusable = true
-        list.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        list.requestFocus()
-        list.doOnNextLayout {
-            list.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            list.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+        moveFocusOutOfList { list.requestFocus() }
+        if (!list.focusItem(position, waitForLayout = true, scroll = {
+                (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it, 0) ?: scrollToPosition(it)
+            }, onFinished = { list.isFocusable = wasFocusable })) {
             list.isFocusable = wasFocusable
         }
-        (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(position, 0) ?: list.scrollToPosition(position)
     }
 
     /** The "Ab" button: pick a letter, the list jumps to the first contact starting with it. */
@@ -289,7 +302,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         }
 
         DpadLetterDialog(this, firstPositions.keys, getFocusedContact()?.let { letterOf(it) }) { letter ->
-            firstPositions[letter]?.let { focusContactAt(list, it) }
+            if (list === getCurrentFragment()?.getListView()) {
+                val current = (list.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems
+                current?.indexOfFirst { letterOf(it) == letter }?.takeIf { it >= 0 }?.let { focusContactAt(list, it) }
+            }
         }
     }
 
@@ -349,6 +365,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
         binding.mainSearchInput.doAfterTextChanged { text ->
             if (isSearchOpen) {
+                cancelDeferredFocus()
                 getCurrentFragment()?.onSearchQueryChanged(text?.toString() ?: "")
             }
         }
@@ -379,7 +396,11 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     if (item != null) {
                         item.requestFocus()
                     } else {
-                        list.post { list.focusItem(position) }
+                        val request = focusNavigation
+                        list.post {
+                            if (request == focusNavigation && getCurrentFragment()?.getListView() === list &&
+                                currentFocus === newFocus && list.hasWindowFocus()) list.focusItem(position)
+                        }
                     }
                 }
             }
@@ -430,6 +451,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     private fun openSearch(firstDigit: Char? = null) {
+        cancelDeferredFocus()
+        val keyboardRequest = ++searchKeyboardGeneration
         if (!isSearchOpen) {
             getAllFragments().forEach { it?.finishActMode() }
             binding.mainToolbar.beGone()
@@ -448,23 +471,23 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             setSelection(text.length)
             moveFocusOutOfList { requestFocus() }
             if (firstDigit == null) {
-                showSearchKeyboard(this)
+                showSearchKeyboard(this, keyboardRequest)
             }
         }
         getCurrentFragment()?.onSearchQueryChanged(firstDigit?.toString() ?: "")
     }
 
     /** Connects the phone's keyboard (e.g. Traditional T9) right away, so it's active before the first key press. */
-    private fun showSearchKeyboard(input: EditText, attemptsLeft: Int = 10) {
+    private fun showSearchKeyboard(input: EditText, request: Long, attemptsLeft: Int = 10) {
         input.postDelayed({
-            if (!isSearchOpen || isDestroyed) {
+            if (request != searchKeyboardGeneration || !isSearchOpen || isDestroyed || isFinishing || !input.isFocused) {
                 return@postDelayed
             }
 
             val inputMethodManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
             if (!input.hasWindowFocus() || !inputMethodManager.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)) {
                 if (attemptsLeft > 0) {
-                    showSearchKeyboard(input, attemptsLeft - 1)
+                    showSearchKeyboard(input, request, attemptsLeft - 1)
                 }
             }
         }, 50)
@@ -475,12 +498,17 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             return
         }
 
+        cancelDeferredFocus()
+        searchKeyboardGeneration++
+        searchPress.cancel()
         hideKeyboard()
-        binding.mainSearchInput.setText("")
         binding.mainSearchBar.beGone()
+        binding.mainSearchInput.setText("")
         binding.mainToolbar.beVisible()
         getAllFragments().forEach { it?.onSearchClosed() }
+        val request = focusNavigation
         binding.root.post {
+            if (request != focusNavigation || isSearchOpen || !hasWindowFocus()) return@post
             if (!focusCurrentList()) {
                 binding.mainSearch.requestFocus()
             }
@@ -522,18 +550,25 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     /** The first top bar button: "Ab", or the search where there's nothing to jump between (Groups). */
     private fun topBarStart() = if (binding.mainLetters.visibility == View.VISIBLE) binding.mainLetters else binding.mainSearch
 
+    private var pagerFocusableBeforeSwitch: Boolean? = null
+    private var tabSwitchGeneration = 0L
+
     private fun switchTab(delta: Int): Boolean {
         // wraps round: right on the last tab goes to the first, left on the first to the last
         val count = binding.viewPager.adapter?.count ?: 0
         if (count < 2) {
             return true
         }
+        cancelDeferredFocus()
         val target = wrapIndex(binding.viewPager.currentItem, count, delta)
 
         // the focused row of the tab being left can't keep the focus, it would land on the top bar ("Ab" flashes);
         // the pager itself holds it until the new tab is shown
         val pager = binding.viewPager
-        val wasFocusable = pager.isFocusable
+        if (pagerFocusableBeforeSwitch == null) {
+            pagerFocusableBeforeSwitch = pagerFocusableBeforeHold ?: pager.isFocusable
+        }
+        val tabSwitch = ++tabSwitchGeneration
         pager.isFocusable = true
         pager.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         pager.requestFocus()
@@ -542,9 +577,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         // it doesn't jump around once shown
         getFragmentAt(target)?.getListView()?.scrollToPosition(0)
         pager.setCurrentItem(target, false)
+        val request = focusNavigation
         pager.post {
+            // Always release the temporary pager anchor, but don't focus an old tab.
+            if (tabSwitch != tabSwitchGeneration) return@post
             pager.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            pager.isFocusable = wasFocusable
+            pager.isFocusable = pagerFocusableBeforeSwitch == true
+            pagerFocusableBeforeSwitch = null
+            pagerFocusableBeforeHold = null
+            if (pager.currentItem != target || request != focusNavigation || !hasWindowFocus()) return@post
             if (!focusCurrentList(0)) {
                 holdFocusInEmptyTab()
             }
@@ -575,6 +616,31 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val fresh = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
+        if (fresh) cancelDeferredFocus()
+        val press = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
+        if (isOk(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                when (searchPress.release(press, event.isCanceled, currentFocus === binding.mainSearchInput)) {
+                    ContactPress.End.CONFIRM -> {
+                        searchKeyboardGeneration++
+                        hideKeyboardKeepingFocus()
+                        focusCurrentList(0)
+                        return true
+                    }
+                    ContactPress.End.CONSUMED -> return true
+                    ContactPress.End.IGNORE -> Unit
+                }
+            } else if (searchPress.consumes(press)) {
+                return true
+            } else if (fresh && currentFocus === binding.mainSearchInput) {
+                searchPress.begin(press)
+                return true
+            }
+        } else if (fresh) {
+            searchPress.cancel()
+        }
+
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
         // reacting to keys
         if (isMenuKey(event.keyCode)) {
@@ -663,17 +729,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 return inList && list!!.stepRow(1)
             }
 
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
-                if (focused == binding.mainSearchInput) {
-                    hideKeyboard()
-                    focusCurrentList(0)
-                    return true
-                }
-                return false
-            }
-
             KeyEvent.KEYCODE_SEARCH -> {
-                openSearch()
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) openSearch()
                 return true
             }
 
@@ -683,13 +740,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 if (inEditText || isSearchOpen || getCurrentFragment() is GroupsFragment || !(inList || inPager || inTopBar)) {
                     return false
                 }
-                openSearch('0' + (event.keyCode - KeyEvent.KEYCODE_0))
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
+                    openSearch('0' + (event.keyCode - KeyEvent.KEYCODE_0))
+                }
                 return true
             }
 
             KeyEvent.KEYCODE_CALL -> {
                 val contact = getFocusedContact() ?: return false
-                callContact(contact)
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) callContact(contact)
                 return true
             }
 
@@ -698,7 +757,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     return false
                 }
                 val contact = getFocusedContact() ?: return false
-                sendSmsToContact(contact)
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) sendSmsToContact(contact)
                 return true
             }
         }
@@ -853,6 +912,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 binding.mainTabsHolder.getTabAt(position)?.select()
                 updateLettersButton()
                 updateTabFocusability()
+                if (isSearchOpen && binding.viewPager.isLaidOut) {
+                    getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
+                }
                 getAllFragments().forEach {
                     it?.finishActMode()
                 }
@@ -991,6 +1053,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
         val focusedPosition = getCurrentFragment()?.getListView()?.focusedAdapterPosition()?.takeIf { it >= 0 } ?: pausedListPosition
         val restoreFocus = pausedListPosition >= 0
+        val focusRequest = focusNavigation
         pausedListPosition = -1
         contactsChanged = false
         ContactsChanges.pending = false
@@ -998,7 +1061,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             // finding out the visible accounts queries the database, do it here instead of on the main thread
             val visibleSources = getVisibleContactSources()
             ContactsHelper(this).getContacts { contacts ->
-                showContacts(contacts, visibleSources, refreshTabsMask, focusedPosition, restoreFocus)
+                showContacts(contacts, visibleSources, refreshTabsMask, focusedPosition, restoreFocus, focusRequest)
             }
         }
     }
@@ -1008,7 +1071,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         visibleSources: List<String>,
         refreshTabsMask: Int,
         focusedPosition: Int,
-        restoreFocus: Boolean
+        restoreFocus: Boolean,
+        focusRequest: Long
     ) {
         run {
             isGettingContacts = false
@@ -1046,7 +1110,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
                 // the list gets redrawn, so put the focus back where it was
                 binding.root.post {
+                    if (focusRequest != focusNavigation || !hasWindowFocus()) return@post
                     val focused = currentFocus
+                    if (isSearchOpen && focused === binding.mainSearchInput) return@post
                     if (focusGroupAfterRefresh != null) {
                         // handled by focusPendingGroup once the groups are loaded
                     } else if (focusTopBarOnStart) {

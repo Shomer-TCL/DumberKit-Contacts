@@ -1,23 +1,21 @@
 package com.shomer.contacts.extensions
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Process
 import android.net.Uri
 import java.io.File
+import androidx.core.content.FileProvider
 import org.fossify.commons.activities.BaseSimpleActivity
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
-import org.fossify.commons.extensions.getFileOutputStream
 import org.fossify.commons.extensions.getPublicContactSourceSync
-import org.fossify.commons.extensions.getTempFile
 import org.fossify.commons.extensions.getVisibleContactSources
 import org.fossify.commons.extensions.hideKeyboard
 import org.fossify.commons.extensions.launchActivityIntent
 import org.fossify.commons.extensions.launchSendSMSIntent
-import org.fossify.commons.extensions.sharePathIntent
 import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.extensions.toFileDirItem
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.tryInitiateCall
 import org.fossify.commons.helpers.CONTACT_ID
@@ -37,7 +35,8 @@ import com.shomer.contacts.activities.EditContactActivity
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.activities.ViewContactActivity
 import com.shomer.contacts.dialogs.ImportContactsDialog
-import com.shomer.contacts.helpers.DEFAULT_FILE_NAME
+import com.shomer.contacts.helpers.SharedVCardFiles
+import com.shomer.contacts.helpers.ContactSourceSelection
 import com.shomer.contacts.helpers.findDuplicatesOfContact
 import com.shomer.contacts.helpers.VcfExporter
 
@@ -65,38 +64,60 @@ fun SimpleActivity.showContactSourcePicker(currentSource: String, callback: (new
             }
         }
 
+        val availableNames = sources.map { it.name }
         runOnUiThread {
-            DpadRadioGroupDialog(this, items, currentSourceIndex) {
-                callback(sources[it as Int].name)
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (items.isEmpty()) {
+                toast(R.string.contacts_no_writable_accounts)
+                return@runOnUiThread
+            }
+            DpadRadioGroupDialog(this, items, currentSourceIndex) { selection ->
+                if (!isFinishing && !isDestroyed) ContactSourceSelection.nameAt(availableNames, selection)?.let(callback)
             }
         }
     }
 }
 
 fun BaseSimpleActivity.shareContacts(contacts: ArrayList<Contact>) {
-    val filename = if (contacts.size == 1) {
-        "${contacts.first().getNameToDisplay()}.vcf"
-    } else {
-        DEFAULT_FILE_NAME
-    }
+    if (contacts.isEmpty()) return
+    val selected = ArrayList(contacts)
+    ensureBackgroundThread {
+        val file = try {
+            SharedVCardFiles.create(cacheDir)
+        } catch (_: Exception) {
+            toast(org.fossify.commons.R.string.exporting_failed)
+            return@ensureBackgroundThread
+        }
+        val stream = try {
+            file.outputStream()
+        } catch (_: Exception) {
+            null
+        }
+        VcfExporter().exportContacts(this, stream, selected, false) { result ->
+            if (result != VcfExporter.ExportResult.EXPORT_OK) {
+                file.delete()
+                toast(org.fossify.commons.R.string.exporting_failed)
+                return@exportContacts
+            }
 
-    val file = getTempFile(filename)
-    if (file == null) {
-        toast(org.fossify.commons.R.string.unknown_error_occurred)
-        return
-    }
-
-    getFileOutputStream(file.toFileDirItem(this), true) {
-        VcfExporter().exportContacts(
-            context = this,
-            outputStream = it,
-            contacts = contacts,
-            showExportingToast = false
-        ) {
-            if (it == VcfExporter.ExportResult.EXPORT_OK) {
-                sharePathIntent(file.absolutePath, BuildConfig.APPLICATION_ID)
-            } else {
-                showErrorToast("$it")
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    file.delete()
+                    return@runOnUiThread
+                }
+                try {
+                    val uri = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.provider", file)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/x-vcard"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newRawUri("Contacts vCard", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, null))
+                } catch (e: Exception) {
+                    file.delete()
+                    showErrorToast(e)
+                }
             }
         }
     }

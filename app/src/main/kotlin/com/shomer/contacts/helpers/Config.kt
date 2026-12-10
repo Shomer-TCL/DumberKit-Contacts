@@ -9,6 +9,11 @@ class Config(context: Context) : BaseConfig(context) {
         fun newInstance(context: Context) = Config(context)
     }
 
+    /** Separate from the upstream preference, which older Shomer builds forced on. */
+    var sharePrivateContactsExternally: Boolean
+        get() = prefs.getBoolean("share_private_contacts_externally_v2", false)
+        set(enabled) = prefs.edit().putBoolean("share_private_contacts_externally_v2", enabled).apply()
+
     /** Keys only by default: touches are ignored in the whole app unless this is on (Settings). */
     var dpadTouchEnabled: Boolean
         get() = prefs.getBoolean(DPAD_TOUCH_ENABLED, false)

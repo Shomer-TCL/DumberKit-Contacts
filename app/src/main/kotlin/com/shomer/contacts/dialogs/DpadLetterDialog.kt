@@ -11,6 +11,7 @@ import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.views.MyTextView
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 
 private const val COLUMNS = 7
@@ -84,7 +85,7 @@ class DpadLetterDialog(
 
     private fun handleDigit(keyCode: Int, event: KeyEvent): Boolean {
         val group = KEY_LETTERS[keyCode] ?: return false
-        if (event.action == KeyEvent.ACTION_DOWN) {
+        if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
             val targets = cells.filterKeys { it in group.chunked(1) || it == group }.values.filter { it.isFocusable }
             if (targets.isNotEmpty()) {
                 // the first press starts at the key's first letter, pressing it again moves on
@@ -97,7 +98,9 @@ class DpadLetterDialog(
     }
 
     private fun select(letter: String) {
-        dialog?.dismiss()
+        val showing = dialog?.takeIf { it.isShowing } ?: return
+        dialog = null
+        showing.dismiss()
         callback(letter)
     }
 }

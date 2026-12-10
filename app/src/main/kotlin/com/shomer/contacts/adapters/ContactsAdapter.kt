@@ -238,23 +238,10 @@ class ContactsAdapter(
     }
 
     private fun toggleFavorite(contact: Contact) {
-        val contacts = arrayListOf(contact)
-        if (contact.starred == 1) {
-            ContactsHelper(activity).removeFavorites(contacts)
-            contact.starred = 0
-        } else {
-            ContactsHelper(activity).addFavorites(contacts)
-            contact.starred = 1
-        }
-        refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
+        setFavorites(listOf(contact), if (contact.starred == 1) 0 else 1)
     }
 
-    private fun confirmDeleteContact(contact: Contact) {
-        val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), "\"${contact.getNameToDisplay()}\"")
-        ConfirmationDialog(activity, question) {
-            runForContact(contact) { deleteContacts() }
-        }
-    }
+    private fun confirmDeleteContact(contact: Contact) = confirmDeleteContacts(listOf(contact))
 
     /** Reuses the multi-select actions for a single contact. They read the selection right away, so it can be cleared after. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
@@ -269,76 +256,62 @@ class ContactsAdapter(
         activity.editContact(contact, config.mergeDuplicateContacts)
     }
 
-    private fun askConfirmDelete() {
-        val itemsCnt = selectedKeys.size
-        val items = if (itemsCnt == 1) {
-            "\"${getSelectedItems().first().getNameToDisplay()}\""
+    private fun askConfirmDelete() = confirmDeleteContacts(getSelectedItems())
+
+    private fun confirmDeleteContacts(selected: List<Contact>) {
+        // Snapshot the exact rows before opening the dialog; neither a refresh nor another selection may change them.
+        val batch = ContactChangeBatch(selected.distinctBy { it.id to it.isPrivate() })
+        if (batch.size == 0) return
+        val names = if (batch.size == 1) {
+            selected.first().getNameToDisplay()
         } else {
-            resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, itemsCnt, itemsCnt)
+            resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, batch.size, batch.size)
         }
-
-        val baseString = org.fossify.commons.R.string.deletion_confirmation
-        val question = String.format(resources.getString(baseString), items)
-
+        val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), names)
         ConfirmationDialog(activity, question) {
-            deleteContacts()
-        }
-    }
-
-    private fun deleteContacts() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contactItems.removeAll(contactsToRemove)
-
-        ContactsHelper(activity).getContacts(true) { allContacts ->
+            if (activity.isFinishing || activity.isDestroyed || !batch.begin()) return@ConfirmationDialog
             ensureBackgroundThread {
-                ContactsHelper(activity).deleteContacts(contactsToRemove
-                    .flatMap { contactToRemove -> allContacts.filter {
-                        (config.mergeDuplicateContacts || it.id == contactToRemove.id) && (it.getHashToCompare() == contactToRemove.getHashToCompare())
-                    } }
-                    .toMutableList() as ArrayList<Contact>)
-
+                val result = batch.apply { activity.deleteExactContact(it) }
                 activity.runOnUiThread {
-                    if (contactItems.isEmpty()) {
-                        refreshListener?.refreshContacts(ALL_TABS_MASK)
-                        finishActMode()
-                    } else {
-                        removeSelectedItems(positions)
-                        refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
-                    }
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (result.failed > 0) activity.toast(
+                        if (result.saved == 0) R.string.contact_delete_failed else R.string.contacts_batch_partial
+                    )
+                    finishActMode()
+                    refreshListener?.refreshContacts(ALL_TABS_MASK)
                 }
             }
         }
     }
 
-    // used for removing contacts from groups or favorites, not deleting actual contacts
+    // Removing from a group or favorites is not a contact deletion.
     private fun removeContacts() {
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contactItems.removeAll(contactsToRemove)
-
+        val records = ArrayList(getSelectedItems())
+        if (records.isEmpty()) return
         if (location == LOCATION_FAVORITES_TAB) {
-            ContactsHelper(activity).removeFavorites(contactsToRemove)
-            if (contactItems.isEmpty()) {
-                refreshListener?.refreshContacts(TAB_FAVORITES)
-                finishActMode()
-            } else {
-                removeSelectedItems(positions)
-            }
+            setFavorites(records, 0)
         } else if (location == LOCATION_GROUP_CONTACTS) {
-            removeListener?.removeFromGroup(contactsToRemove)
-            removeSelectedItems(positions)
+            removeListener?.removeFromGroup(records)
+            finishActMode()
         }
     }
 
-    private fun addToFavorites() {
-        ContactsHelper(activity).addFavorites(getSelectedItems())
-        refreshListener?.refreshContacts(TAB_FAVORITES)
-        finishActMode()
+    private fun addToFavorites() = setFavorites(getSelectedItems(), 1)
+
+    private fun setFavorites(selected: List<Contact>, starred: Int) {
+        val batch = ContactChangeBatch(selected.distinctBy { it.id to it.isPrivate() })
+        if (batch.size == 0 || !batch.begin()) return
+        ensureBackgroundThread {
+            val result = batch.apply { activity.updateContactFavorite(it, starred) }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (result.failed > 0) activity.toast(
+                    if (result.saved == 0) R.string.contact_favorite_failed else R.string.contacts_batch_partial
+                )
+                finishActMode()
+                refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
+            }
+        }
     }
 
     private fun addToGroup() {

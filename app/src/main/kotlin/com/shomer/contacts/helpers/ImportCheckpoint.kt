@@ -10,6 +10,11 @@ internal data class ImportCheckpoint(
     val uncertain: Int = 0,
     val writing: Boolean = false,
 ) {
+    /** Reject damaged journal positions instead of silently skipping or replaying contacts. */
+    fun isConsistent(total: Int): Boolean =
+        total >= 0 && next in 0..total && imported >= 0 && failed >= 0 && uncertain >= 0 &&
+            imported.toLong() + failed + uncertain == next.toLong() && (!writing || next < total)
+
     fun begin(): ImportCheckpoint {
         check(!writing)
         return copy(writing = true)

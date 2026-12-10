@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="contacts_share_private_with_permitted_apps">Share private contacts with apps that have Contacts access</string>
+    <string name="contacts_export_requires_read">Allow Contacts access to export contacts.</string>
+    <string name="contacts_export_choose_sources_again">Choose the contact sources again before exporting.</string>
+    <string name="contacts_no_writable_accounts">No writable contact accounts are available.</string>
+    <string name="contacts_batch_partial">Some contacts could not be changed. Check the remaining entries.</string>
+</resources>

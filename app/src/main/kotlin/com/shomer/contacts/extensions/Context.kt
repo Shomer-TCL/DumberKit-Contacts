@@ -8,20 +8,21 @@ import android.content.Intent
 import android.graphics.drawable.Drawable
 import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.FileProvider
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
+import androidx.work.WorkManager
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
-import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
 import com.shomer.contacts.helpers.AUTOMATIC_BACKUP_REQUEST_CODE
 import com.shomer.contacts.helpers.Config
-import com.shomer.contacts.helpers.VcfExporter
-import com.shomer.contacts.helpers.getNextAutoBackupTime
-import com.shomer.contacts.helpers.getPreviousAutoBackupTime
+import com.shomer.contacts.helpers.AutomaticBackupPlan
+import com.shomer.contacts.helpers.ContactsBackupWorker
 import com.shomer.contacts.receivers.AutomaticBackupReceiver
 import org.joda.time.DateTime
 import java.io.File
-import java.io.FileOutputStream
 
 val Context.config: Config get() = Config.newInstance(applicationContext)
 fun Context.getCachePhotoUri(file: File = getCachePhoto()) = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.provider", file)
@@ -46,123 +47,55 @@ fun Context.getAutomaticBackupIntent(): PendingIntent {
 
 fun Context.scheduleNextAutomaticBackup() {
     if (config.autoBackup) {
-        val backupAtMillis = getNextAutoBackupTime().millis
+        val backupAtMillis = AutomaticBackupPlan.next(DateTime.now()).millis
         val pendingIntent = getAutomaticBackupIntent()
         val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         try {
             AlarmManagerCompat.setAndAllowWhileIdle(alarmManager, AlarmManager.RTC_WAKEUP, backupAtMillis, pendingIntent)
         } catch (e: Exception) {
+            pendingIntent.cancel()
             showErrorToast(e)
         }
     }
 }
 
-/**
- * Backups on but no alarm waiting (a reboot whose boot broadcast never came, the app force-stopped or updated):
- * schedules the next one again. Called when the app or its settings open.
- */
-fun Context.ensureAutomaticBackupScheduled() {
-    if (!isRPlus() || !config.autoBackup) {
-        return
-    }
+private fun Context.findAutomaticBackupIntent(): PendingIntent? = PendingIntent.getBroadcast(
+    this, AUTOMATIC_BACKUP_REQUEST_CODE, Intent(this, AutomaticBackupReceiver::class.java),
+    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+)
 
-    val intent = Intent(this, AutomaticBackupReceiver::class.java)
-    val existing = PendingIntent.getBroadcast(this, AUTOMATIC_BACKUP_REQUEST_CODE, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
-    if (existing == null) {
+/** Do not replace an inexact alarm that is already due but hasn't been delivered. */
+fun Context.ensureAutomaticBackupScheduled() {
+    if (!isRPlus() || !config.autoBackup) return
+    if (AutomaticBackupPlan.needsScheduling(findAutomaticBackupIntent() != null)) {
         checkAndBackupContactsOnBoot()
     }
 }
 
 fun Context.cancelScheduledAutomaticBackup() {
     val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    alarmManager.cancel(getAutomaticBackupIntent())
+    findAutomaticBackupIntent()?.let { pending ->
+        alarmManager.cancel(pending)
+        pending.cancel()
+    }
+    WorkManager.getInstance(applicationContext).cancelUniqueWork(ContactsBackupWorker.WORK_NAME)
 }
 
-fun Context.checkAndBackupContactsOnBoot() {
-    if (config.autoBackup) {
-        val previousRealBackupTime = config.lastAutoBackupTime
-        val previousScheduledBackupTime = getPreviousAutoBackupTime().millis
-        val missedPreviousBackup = previousRealBackupTime < previousScheduledBackupTime
-        if (missedPreviousBackup) {
-            // device was probably off at the scheduled time so backup now
-            backupContacts()
-        } else {
-            // a reboot clears the alarms: the next backup has to be scheduled again
-            scheduleNextAutomaticBackup()
-        }
-    }
+fun Context.checkAndBackupContactsOnBoot(): Operation? {
+    if (!isRPlus() || !config.autoBackup) return null
+    val previousScheduledBackupTime = AutomaticBackupPlan.next(DateTime.now()).minusDays(1).millis
+    if (config.lastAutoBackupTime < previousScheduledBackupTime) return backupContacts()
+    scheduleNextAutomaticBackup()
+    return null
 }
 
-fun Context.backupContacts() {
-    require(isRPlus())
-    ensureBackgroundThread {
-        val config = config
-        ContactsHelper(this).getContactsToExport(selectedContactSources = config.autoBackupContactSources) { contactsToBackup ->
-            if (contactsToBackup.isEmpty()) {
-                toast(org.fossify.commons.R.string.no_entries_for_exporting)
-                config.lastAutoBackupTime = DateTime.now().millis
-                scheduleNextAutomaticBackup()
-                return@getContactsToExport
-            }
-
-
-            val now = DateTime.now()
-            val year = now.year.toString()
-            val month = now.monthOfYear.ensureTwoDigits()
-            val day = now.dayOfMonth.ensureTwoDigits()
-            val hours = now.hourOfDay.ensureTwoDigits()
-            val minutes = now.minuteOfHour.ensureTwoDigits()
-            val seconds = now.secondOfMinute.ensureTwoDigits()
-
-            val filename = config.autoBackupFilename
-                .replace("%Y", year, false)
-                .replace("%M", month, false)
-                .replace("%D", day, false)
-                .replace("%h", hours, false)
-                .replace("%m", minutes, false)
-                .replace("%s", seconds, false)
-
-            val outputFolder = File(config.autoBackupFolder).apply {
-                mkdirs()
-            }
-
-            var exportFile = File(outputFolder, "$filename.vcf")
-            var exportFilePath = exportFile.absolutePath
-            val outputStream = try {
-                if (hasProperStoredFirstParentUri(exportFilePath)) {
-                    val exportFileUri = createDocumentUriUsingFirstParentTreeUri(exportFilePath)
-                    if (!getDoesFilePathExist(exportFilePath)) {
-                        createSAFFileSdk30(exportFilePath)
-                    }
-                    applicationContext.contentResolver.openOutputStream(exportFileUri, "wt") ?: FileOutputStream(exportFile)
-                } else {
-                    var num = 0
-                    while (getDoesFilePathExist(exportFilePath) && !exportFile.canWrite()) {
-                        num++
-                        exportFile = File(outputFolder, "${filename}_${num}.vcf")
-                        exportFilePath = exportFile.absolutePath
-                    }
-                    FileOutputStream(exportFile)
-                }
-            } catch (e: Exception) {
-                showErrorToast(e)
-                scheduleNextAutomaticBackup()
-                return@getContactsToExport
-            }
-
-            VcfExporter().exportContacts(
-                context = this,
-                outputStream = outputStream,
-                contacts = contactsToBackup.toMutableList() as ArrayList<Contact>,
-                showExportingToast = false
-            ) { exportResult ->
-                if (exportResult == VcfExporter.ExportResult.EXPORT_FAIL) {
-                    toast(org.fossify.commons.R.string.exporting_failed)
-                }
-            }
-
-            config.lastAutoBackupTime = DateTime.now().millis
-            scheduleNextAutomaticBackup()
-        }
-    }
+/** Enqueue a durable job rather than running provider I/O in a broadcast receiver. */
+fun Context.backupContacts(): Operation? {
+    if (!isRPlus() || !config.autoBackup) return null
+    scheduleNextAutomaticBackup()
+    return WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+        ContactsBackupWorker.WORK_NAME,
+        ExistingWorkPolicy.KEEP,
+        OneTimeWorkRequestBuilder<ContactsBackupWorker>().build()
+    )
 }

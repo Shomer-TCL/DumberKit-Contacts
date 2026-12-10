@@ -23,8 +23,12 @@ import com.shomer.contacts.extensions.handleGenericContactClick
 import com.shomer.contacts.extensions.sendSmsToContact
 import com.shomer.contacts.extensions.viewContact
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.helpers.GROUP
+import com.shomer.contacts.helpers.ContactsListState
+import com.shomer.contacts.helpers.ContactChangeBatch
+import com.shomer.contacts.helpers.updateContactRingtone
 import com.shomer.contacts.helpers.LOCATION_GROUP_CONTACTS
 import com.shomer.contacts.helpers.makeRoundAddButton
 import com.shomer.contacts.helpers.dpadCompactTopBar
@@ -38,6 +42,8 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     private var allContacts = ArrayList<Contact>()
     private var groupContacts = ArrayList<Contact>()
     private var wasInit = false
+    private val refreshState = ContactsListState()
+    private var pendingRingtoneTargets: ContactChangeBatch<Contact>? = null
     private val binding by viewBinding(ActivityGroupContactsBinding::inflate)
     lateinit var group: Group
 
@@ -55,7 +61,12 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         )
         setupMaterialScrollListener(binding.groupContactsList, binding.groupContactsAppbar)
 
-        group = intent.extras?.getSerializable(GROUP) as Group
+        val supplied = intent.extras?.getSerializable(GROUP) as? Group
+        if (supplied?.id == null) {
+            finish()
+            return
+        }
+        group = supplied
         binding.groupContactsToolbar.title = group.title
 
         // keypad phones: no floating button and no toolbar icons, everything is in the Menu key's popup
@@ -73,6 +84,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
 
     override fun onResume() {
         super.onResume()
+        if (!::group.isInitialized || isFinishing) return
         refreshContacts()
         setupTopAppBar(binding.groupContactsAppbar, NavigationIcon.None)
         dpadCompactTopBar(binding.groupContactsAppbar, null)
@@ -91,12 +103,12 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             val contact = getFocusedContact()
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CALL -> if (contact != null) {
-                    callContact(contact)
+                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) callContact(contact)
                     return true
                 }
 
                 KeyEvent.KEYCODE_POUND -> if (contact != null) {
-                    sendSmsToContact(contact)
+                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) sendSmsToContact(contact)
                     return true
                 }
 
@@ -141,15 +153,14 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (requestCode == INTENT_SELECT_RINGTONE && resultCode == Activity.RESULT_OK && resultData != null) {
-            val extras = resultData.extras
-            if (extras?.containsKey(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) == true) {
-                val uri = extras.getParcelable<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) ?: return
-                try {
-                    setRingtoneOnSelected(uri)
-                } catch (e: Exception) {
-                    showErrorToast(e)
-                }
+        if (requestCode == INTENT_SELECT_RINGTONE) {
+            val intended = pendingRingtoneTargets
+            pendingRingtoneTargets = null
+            if (resultCode != Activity.RESULT_OK || intended == null) return
+            val extras = resultData?.extras ?: return
+            if (extras.containsKey(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)) {
+                val uri = extras.getParcelable<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                setRingtoneOnSelected(intended, uri)
             }
         }
     }
@@ -165,16 +176,25 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     }
 
     private fun refreshContacts() {
-        ContactsHelper(this).getContacts {
-            wasInit = true
-            allContacts = it
-
-            groupContacts = it.filter { it.groups.map { it.id }.contains(group.id) } as ArrayList<Contact>
-            binding.groupContactsPlaceholder2.beVisibleIf(groupContacts.isEmpty())
-            binding.groupContactsPlaceholder.beVisibleIf(groupContacts.isEmpty())
-            binding.groupContactsFastscroller.beVisibleIf(groupContacts.isNotEmpty())
-            updateContacts(groupContacts)
-            focusContent()
+        runOnUiThread {
+            if (!::group.isInitialized || isFinishing || isDestroyed) return@runOnUiThread
+            val request = refreshState.beginGroups()
+            val groupId = group.id
+            ContactsHelper(this).getContacts { contacts ->
+                val all = ArrayList(contacts)
+                val members = all.filterTo(ArrayList()) { entry -> entry.groups.any { it.id == groupId } }
+                runOnUiThread publish@{
+                    if (!refreshState.isCurrentGroups(request) || isFinishing || isDestroyed) return@publish
+                    wasInit = true
+                    allContacts = all
+                    groupContacts = members
+                    binding.groupContactsPlaceholder2.beVisibleIf(members.isEmpty())
+                    binding.groupContactsPlaceholder.beVisibleIf(members.isEmpty())
+                    binding.groupContactsFastscroller.beVisibleIf(members.isNotEmpty())
+                    updateContacts(ArrayList(members))
+                    focusContent()
+                }
+            }
         }
     }
 
@@ -195,11 +215,17 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     }
 
     private fun assignRingtoneToGroup() {
+        if (groupContacts.isEmpty()) {
+            toast(org.fossify.commons.R.string.no_contacts_found)
+            return
+        }
+        pendingRingtoneTargets = ContactChangeBatch(groupContacts.distinctBy { it.id to it.isPrivate() })
         val ringtonePickerIntent = getRingtonePickerIntent()
         try {
             startActivityForResult(ringtonePickerIntent, INTENT_SELECT_RINGTONE)
         } catch (e: Exception) {
-            toast(e.toString())
+            pendingRingtoneTargets = null
+            showErrorToast(e)
         }
     }
 
@@ -256,9 +282,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     override fun removeFromGroup(contacts: ArrayList<Contact>) {
         ensureBackgroundThread {
             removeContactsFromGroup(contacts, group.id!!)
-            if (groupContacts.size == contacts.size) {
-                refreshContacts()
-            }
+            refreshContacts()
         }
     }
 
@@ -276,9 +300,16 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         }
     }
 
-    private fun setRingtoneOnSelected(uri: Uri) {
-        groupContacts.forEach {
-            ContactsHelper(this).updateRingtone(it.contactId.toString(), uri.toString())
+    private fun setRingtoneOnSelected(batch: ContactChangeBatch<Contact>, uri: Uri?) {
+        if (!batch.begin()) return
+        val path = ContactChangeBatch.ringtoneValue(uri?.toString())
+        ensureBackgroundThread {
+            val result = batch.apply { updateContactRingtone(it, path) }
+            if (result.failed > 0) runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(
+                    if (result.saved == 0) R.string.contact_ringtone_failed else R.string.contacts_batch_partial
+                )
+            }
         }
     }
 }

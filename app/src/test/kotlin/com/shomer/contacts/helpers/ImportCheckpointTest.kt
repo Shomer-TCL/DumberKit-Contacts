@@ -41,6 +41,16 @@ class ImportCheckpointTest {
         assertEquals(1, recovered.uncertain)
     }
 
+    @Test fun rejectsCorruptOrOutOfBoundsJournalRatherThanReplaying() {
+        assertTrue(ImportCheckpoint().isConsistent(0))
+        assertTrue(ImportCheckpoint().begin().isConsistent(1))
+        assertFalse(ImportCheckpoint().begin().isConsistent(0))
+        assertFalse(ImportCheckpoint(next = 1).isConsistent(2))
+        assertFalse(ImportCheckpoint(next = 3, imported = 3).isConsistent(2))
+        assertFalse(ImportCheckpoint(next = 1, imported = 2, failed = -1).isConsistent(1))
+        assertFalse(ImportCheckpoint(next = 0, imported = Int.MAX_VALUE, failed = Int.MAX_VALUE, uncertain = 2).isConsistent(2000))
+    }
+
     @Test(expected = IllegalStateException::class)
     fun cannotAdvanceWithoutARecordedWrite() {
         ImportCheckpoint().finish(ImportOutcome.IMPORTED)

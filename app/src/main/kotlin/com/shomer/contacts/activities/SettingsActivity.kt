@@ -24,6 +24,7 @@ import com.shomer.contacts.dialogs.ManageAutoBackupsDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.dialogs.ManageVisibleTabsDialog
 import com.shomer.contacts.extensions.*
+import com.shomer.contacts.helpers.PendingExportSources
 import com.shomer.contacts.helpers.VcfExporter
 import com.shomer.contacts.helpers.VCardImportJobs
 import com.shomer.contacts.dialogs.showVCardImportStatus
@@ -36,14 +37,16 @@ class SettingsActivity : SimpleActivity() {
         const val SHOW_VCARD_IMPORT = "show_vcard_import"
         private const val PICK_IMPORT_SOURCE_INTENT = 1
         private const val PICK_EXPORT_FILE_INTENT = 2
+        private const val PENDING_EXPORT_SOURCES = "pending_export_sources"
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
 
-    private var ignoredExportContactSources = HashSet<String>()
+    private val pendingExportSources = PendingExportSources()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExportSources.restore(savedInstanceState?.getStringArrayList(PENDING_EXPORT_SOURCES))
         setContentView(binding.root)
         // the bottom inset shrinks the scroll view instead of padding it: Android's NestedScrollView ignores its padding when
         // it scrolls to the focused row, the last row ended up under the navigation bar
@@ -117,7 +120,6 @@ class SettingsActivity : SimpleActivity() {
         // the floating dialpad button doesn't exist in this app anymore
         binding.settingsShowDialpadButtonHolder.beGone()
         // private contacts are always shared with the other apps, the option is hidden (see setupShowPrivateContacts)
-        binding.settingsShowPrivateContactsHolder.beGone()
 
         val items = ArrayList<View>()
         fun collect(view: View) {
@@ -282,12 +284,11 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupShowPrivateContacts() {
-        // always on, the option itself is hidden in setupDpadNavigation
-        config.showPrivateContacts = true
-        binding.settingsShowPrivateContacts.isChecked = config.showPrivateContacts
+        binding.settingsShowPrivateContacts.setText(R.string.contacts_share_private_with_permitted_apps)
+        binding.settingsShowPrivateContacts.isChecked = config.sharePrivateContactsExternally
         binding.settingsShowPrivateContactsHolder.setOnClickListener {
             binding.settingsShowPrivateContacts.toggle()
-            config.showPrivateContacts = binding.settingsShowPrivateContacts.isChecked
+            config.sharePrivateContactsExternally = binding.settingsShowPrivateContacts.isChecked
         }
     }
 
@@ -355,8 +356,8 @@ class SettingsActivity : SimpleActivity() {
                     }
                 )
             } else {
-                cancelScheduledAutomaticBackup()
                 enableOrDisableAutomaticBackups(false)
+                cancelScheduledAutomaticBackup()
             }
         }
     }
@@ -425,9 +426,16 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun tryExportContacts() {
+        if (!hasPermission(PERMISSION_READ_CONTACTS)) {
+            handlePermission(PERMISSION_READ_CONTACTS) { granted ->
+                if (granted && !isFinishing && !isDestroyed) tryExportContacts()
+                else toast(R.string.contacts_export_requires_read)
+            }
+            return
+        }
         if (isQPlus()) {
             ExportContactsDialog(this, config.lastExportPath, true) { file, ignoredContactSources ->
-                ignoredExportContactSources = ignoredContactSources
+                pendingExportSources.remember(ignoredContactSources)
 
                 Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     type = "text/x-vcard"
@@ -437,8 +445,10 @@ class SettingsActivity : SimpleActivity() {
                     try {
                         startActivityForResult(this, PICK_EXPORT_FILE_INTENT)
                     } catch (e: ActivityNotFoundException) {
+                        pendingExportSources.take()
                         toast(org.fossify.commons.R.string.no_app_found, Toast.LENGTH_LONG)
                     } catch (e: Exception) {
+                        pendingExportSources.take()
                         showErrorToast(e)
                     }
                 }
@@ -448,7 +458,8 @@ class SettingsActivity : SimpleActivity() {
                 if (it) {
                     ExportContactsDialog(this, config.lastExportPath, false) { file, ignoredContactSources ->
                         getFileOutputStream(file.toFileDirItem(this), true) {
-                            exportContactsTo(ignoredContactSources, it)
+                            val stream = it
+                            exportContactsTo(ignoredContactSources, onEmpty = { runCatching { stream?.close() } }) { stream }
                         }
                     }
                 }
@@ -456,14 +467,26 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
-    private fun exportContactsTo(ignoredContactSources: HashSet<String>, outputStream: OutputStream?) {
+    private fun exportContactsTo(
+        ignoredContactSources: HashSet<String>,
+        onEmpty: () -> Unit = {},
+        openOutputStream: () -> OutputStream?
+    ) {
         ContactsHelper(this).getContacts(true, false, ignoredContactSources) { contacts ->
             if (contacts.isEmpty()) {
+                onEmpty()
                 toast(org.fossify.commons.R.string.no_entries_for_exporting)
-            } else {
+                return@getContacts
+            }
+            ensureBackgroundThread {
+                val stream = try {
+                    openOutputStream()
+                } catch (_: Exception) {
+                    null
+                }
                 VcfExporter().exportContacts(
                     context = this,
-                    outputStream = outputStream,
+                    outputStream = stream,
                     contacts = contacts,
                     showExportingToast = true
                 ) { result ->
@@ -479,17 +502,24 @@ class SettingsActivity : SimpleActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingExportSources.snapshot()?.let { outState.putStringArrayList(PENDING_EXPORT_SOURCES, it) }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (requestCode == PICK_IMPORT_SOURCE_INTENT && resultCode == Activity.RESULT_OK && resultData?.data != null) {
-            resultData.data?.let { tryImportContactsFromFile(it) {} }
-        } else if (requestCode == PICK_EXPORT_FILE_INTENT && resultCode == Activity.RESULT_OK && resultData?.data != null) {
-            try {
-                val outputStream = contentResolver.openOutputStream(resultData.data!!)
-                exportContactsTo(ignoredExportContactSources, outputStream)
-            } catch (e: Exception) {
-                showErrorToast(e)
+        if (requestCode == PICK_IMPORT_SOURCE_INTENT && resultCode == Activity.RESULT_OK) {
+            resultData?.data?.let { tryImportContactsFromFile(it) {} }
+        } else if (requestCode == PICK_EXPORT_FILE_INTENT) {
+            val sources = pendingExportSources.take()
+            val uri = resultData?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) return
+            if (sources == null || uri.scheme != "content") {
+                toast(R.string.contacts_export_choose_sources_again)
+                return
             }
+            exportContactsTo(sources) { contentResolver.openOutputStream(uri, "wt") }
         }
     }
 }

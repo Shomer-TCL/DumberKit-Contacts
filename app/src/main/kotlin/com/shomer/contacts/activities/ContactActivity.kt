@@ -38,7 +38,12 @@ import org.fossify.commons.extensions.realScreenSize
 import org.fossify.commons.extensions.sendEmailIntent
 import org.fossify.commons.extensions.setNavigationBarAppearance
 import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.helpers.ContactsHelper
+import org.fossify.commons.extensions.hasContactPermissions
+import org.fossify.commons.extensions.toast
+import org.fossify.commons.helpers.ensureBackgroundThread
+import com.shomer.contacts.helpers.ContactWriteGate
+import com.shomer.contacts.helpers.ContactsChanges
+import com.shomer.contacts.helpers.deleteExactContact
 import org.fossify.commons.helpers.letterBackgroundColors
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
@@ -51,6 +56,7 @@ abstract class ContactActivity : SimpleActivity() {
         protected const val INTENT_SELECT_RINGTONE = 600
     }
 
+    internal val deleteGate = ContactWriteGate()
     protected var contact: Contact? = null
     protected var originalRingtone: String? = null
     protected var currentContactPhotoPath = ""
@@ -129,11 +135,36 @@ abstract class ContactActivity : SimpleActivity() {
             }).into(photoView)
     }
 
-    fun deleteContact() {
-        ConfirmationDialog(this) {
-            if (contact != null) {
-                ContactsHelper(this).deleteContact(contact!!, false) {
-                    finish()
+    protected fun confirmContactDeletion(targets: List<Contact>, mayDelete: () -> Boolean = { true }) {
+        if (targets.isEmpty() || deleteGate.active) return
+        val distinctTargets = targets.distinctBy { it.isPrivate() to it.id }
+        val message = getString(org.fossify.commons.R.string.proceed_with_deletion) +
+            if (distinctTargets.size > 1) "\n\n${getString(R.string.delete_from_all_sources)}" else ""
+        ConfirmationDialog(this, message) {
+            if (isFinishing || isDestroyed || !mayDelete()) return@ConfirmationDialog
+            if (distinctTargets.any { !it.isPrivate() } && !hasContactPermissions()) {
+                toast(R.string.contact_write_permission_required)
+                return@ConfirmationDialog
+            }
+            if (!deleteGate.begin()) return@ConfirmationDialog
+            ensureBackgroundThread {
+                val deleted = distinctTargets.map { runCatching { deleteExactContact(it) }.getOrDefault(false) }
+                runOnUiThread {
+                    deleteGate.finish()
+                    if (deleted.any { it }) ContactsChanges.pending = true
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    when {
+                        deleted.all { it } -> {
+                            setResult(RESULT_OK)
+                            finish()
+                        }
+                        deleted.any { it } -> {
+                            toast(R.string.contact_delete_partial)
+                            setResult(RESULT_OK)
+                            finish()
+                        }
+                        else -> toast(R.string.contact_delete_failed)
+                    }
                 }
             }
         }
@@ -243,7 +274,7 @@ abstract class ContactActivity : SimpleActivity() {
         view.layout(0, 0, bitmap.width, bitmap.height)
 
         val circlePaint = Paint().apply {
-            color = letterBackgroundColors[Math.abs(name.hashCode()) % letterBackgroundColors.size].toInt()
+            color = letterBackgroundColors[Math.floorMod(name.hashCode(), letterBackgroundColors.size)].toInt()
             isAntiAlias = true
             style = Paint.Style.FILL
         }
@@ -264,6 +295,12 @@ abstract class ContactActivity : SimpleActivity() {
         canvas.drawText(letter, xPos, yPos, textPaint)
         view.draw(canvas)
         return bitmap
+    }
+
+    protected fun getRingtoneTitle(uri: Uri?): CharSequence {
+        if (uri == null) return getString(org.fossify.commons.R.string.no_sound)
+        return runCatching { RingtoneManager.getRingtone(this, uri)?.getTitle(this) }.getOrNull()
+            ?: uri.lastPathSegment.orEmpty()
     }
 
     protected fun getDefaultRingtoneUri() = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
