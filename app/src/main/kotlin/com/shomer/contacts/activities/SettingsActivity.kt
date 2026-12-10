@@ -25,12 +25,15 @@ import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.dialogs.ManageVisibleTabsDialog
 import com.shomer.contacts.extensions.*
 import com.shomer.contacts.helpers.VcfExporter
+import com.shomer.contacts.helpers.VCardImportJobs
+import com.shomer.contacts.dialogs.showVCardImportStatus
 import java.io.OutputStream
 import java.util.Locale
 import kotlin.system.exitProcess
 
 class SettingsActivity : SimpleActivity() {
     companion object {
+        const val SHOW_VCARD_IMPORT = "show_vcard_import"
         private const val PICK_IMPORT_SOURCE_INTENT = 1
         private const val PICK_EXPORT_FILE_INTENT = 2
     }
@@ -46,6 +49,15 @@ class SettingsActivity : SimpleActivity() {
         // it scrolls to the focused row, the last row ended up under the navigation bar
         setupEdgeToEdge(moveBottomSystem = listOf(binding.settingsNestedScrollview))
         setupMaterialScrollListener(binding.settingsNestedScrollview, binding.settingsAppbar)
+        val imports = VCardImportJobs.get(this)
+        binding.contactsImport.setSingleLine(false)
+        imports.updates.observe(this) { status ->
+            val label = getString(R.string.import_contacts_from_vcf)
+            binding.contactsImport.text = if (status == null) label else "$label\n${status.describe(this)}"
+        }
+        if (savedInstanceState == null && intent.getBooleanExtra(SHOW_VCARD_IMPORT, false) && imports.current() != null) {
+            showVCardImportStatus(this, importAnother = ::tryImportContacts)
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -375,7 +387,11 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupImportContacts() {
         binding.contactsImportHolder.setOnClickListener {
-            tryImportContacts()
+            if (VCardImportJobs.get(this).current() == null) {
+                tryImportContacts()
+            } else {
+                showVCardImportStatus(this, importAnother = ::tryImportContacts)
+            }
         }
     }
 

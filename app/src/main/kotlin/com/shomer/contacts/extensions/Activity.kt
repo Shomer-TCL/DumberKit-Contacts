@@ -230,7 +230,8 @@ fun SimpleActivity.tryImportContactsFromFile(
         callback(false)
         return
     }
-    ImportContactsDialog(this, { contentResolver.openInputStream(uri) }, callback)
+    val resolver = applicationContext.contentResolver
+    ImportContactsDialog(this, { resolver.openInputStream(uri) }, callback)
 }
 
 /** Only called by the app's own legacy file picker, not exported intents. */

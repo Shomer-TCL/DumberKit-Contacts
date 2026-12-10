@@ -116,6 +116,11 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
 - Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. After confirmation,
   imports go into the phone's local contacts. One import supports up to 8 MiB and 2,000 complete vCards; split a larger
   backup into smaller files. Files shared by other apps must use Android's shared content links.
+  The Settings row and notification show progress. Once the private copy is ready, Back or Home does not cancel
+  the job. An interrupted initial copy makes no contact changes. If Android interrupts a write, that card is
+  counted as uncertain and is not attempted
+  again automatically, since it may already be in Contacts. Check uncertain entries before importing
+  the same file again. Background notifications require notification permission on Android 13+.
 - No ads, no tracking and no internet access. Your contacts stay in Android's own contact storage – on the phone,
   the SIM or your sync account – and other apps keep seeing them as usual.
 - Portrait only, sized for small screens, and translated into over 40 languages.

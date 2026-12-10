@@ -31,12 +31,14 @@ import com.shomer.contacts.helpers.ignoreTouches
 import com.shomer.contacts.helpers.keepIconColorWithThemes
 import com.shomer.contacts.helpers.removeModdedAppWarning
 import com.shomer.contacts.dpad.installSoftKeys
+import com.shomer.contacts.helpers.VCardImportJobs
 
 private const val ICON_ALIASES_MIGRATED = "dumberkit_red_icon_v3"
 
 class App : FossifyApp() {
     override fun onCreate() {
         super.onCreate()
+        VCardImportJobs.get(this).recover()
         useRedIconByDefault()
         useSystemThemeByDefault()
         dropOldDefaultColors()
