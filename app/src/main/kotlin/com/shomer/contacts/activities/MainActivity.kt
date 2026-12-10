@@ -869,21 +869,26 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     private fun handleExternalIntent() {
-        val uri = when (intent?.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM)
-            else -> null
+        val incoming = intent ?: return
+        val uri = try {
+            when (incoming.action) {
+                Intent.ACTION_VIEW -> incoming.data
+                Intent.ACTION_SEND -> incoming.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri
+                else -> return
+            }
+        } catch (_: RuntimeException) {
+            null
         }
+        incoming.action = null
 
         if (uri != null) {
-            tryImportContactsFromFile(uri) { success ->
+            tryImportContactsFromFile(uri, requireUriGrant = true) { success ->
                 if (success) {
                     runOnUiThread {
                         refreshContacts(ALL_TABS_MASK)
                     }
                 }
             }
-            intent.action = null
         }
     }
 

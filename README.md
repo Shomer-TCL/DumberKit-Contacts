@@ -113,8 +113,9 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
 ### What else it does
 
 - Numbers are formatted for your country and the default number is marked with a small star.
-- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. An import goes
-  straight into the phone's own contacts (no target picker).
+- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. After confirmation,
+  imports go into the phone's local contacts. One import supports up to 8 MiB and 2,000 complete vCards; split a larger
+  backup into smaller files. Files shared by other apps must use Android's shared content links.
 - No ads, no tracking and no internet access. Your contacts stay in Android's own contact storage – on the phone,
   the SIM or your sync account – and other apps keep seeing them as usual.
 - Portrait only, sized for small screens, and translated into over 40 languages.
@@ -131,6 +132,9 @@ The release build is signed with the key from `keystore.properties` (see `keysto
 `SIGNING_*` environment variables; without either it comes out unsigned (`*-release-unsigned.apk`) and has to be
 signed before it can be installed. Debug builds are noticeably slower on low-end keypad phones; judge the speed on a
 release build.
+
+Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
+published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
 
 ## License
 

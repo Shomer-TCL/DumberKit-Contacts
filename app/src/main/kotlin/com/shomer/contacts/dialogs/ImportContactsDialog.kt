@@ -1,5 +1,10 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.R
+import com.shomer.contacts.helpers.withStagedVCard
+import org.fossify.commons.dialogs.ConfirmationDialog
+import java.io.InputStream
+
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
@@ -8,16 +13,29 @@ import com.shomer.contacts.helpers.VcfImporter
 import com.shomer.contacts.helpers.VcfImporter.ImportResult.IMPORT_FAIL
 
 /**
- * Imports a vCard file straight into the phone's own contacts (the local phone account, seen by the dialer and
- * SMS), without asking where to: the dialog only had the target picker, so it is skipped and toasts tell the result.
- * Never into the app's private storage. The list reloads after the import (ContactsChanges.pending / callback).
+ * Imports into the device's local contacts only after the user confirms.
+ * No data from the provider is read on cancel.
  */
-class ImportContactsDialog(val activity: SimpleActivity, val path: String, private val callback: (refreshView: Boolean) -> Unit) {
+class ImportContactsDialog(
+    private val activity: SimpleActivity,
+    openInput: () -> InputStream?,
+    private val callback: (refreshView: Boolean) -> Unit
+) {
     init {
-        activity.toast(org.fossify.commons.R.string.importing)
-        ensureBackgroundThread {
-            val result = VcfImporter(activity).importContacts(path, getPhoneContactSource())
-            handleParseResult(result)
+        ConfirmationDialog(activity, activity.getString(R.string.vcard_import_confirm)) {
+            activity.toast(org.fossify.commons.R.string.importing)
+            ensureBackgroundThread {
+                val result = try {
+                    withStagedVCard(activity.cacheDir, openInput) { file ->
+                        VcfImporter(activity).importContacts(file.absolutePath, getPhoneContactSource())
+                    }
+                } catch (e: Exception) {
+                    activity.toast(R.string.vcard_import_invalid_file)
+                    activity.runOnUiThread { callback(false) }
+                    return@ensureBackgroundThread
+                }
+                handleParseResult(result)
+            }
         }
     }
 

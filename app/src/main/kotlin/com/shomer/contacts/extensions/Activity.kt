@@ -2,7 +2,10 @@ package com.shomer.contacts.extensions
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
 import android.net.Uri
+import java.io.File
 import org.fossify.commons.activities.BaseSimpleActivity
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.getFileOutputStream
@@ -213,27 +216,24 @@ fun Activity.editContact(contact: Contact) {
     }
 }
 
-fun SimpleActivity.tryImportContactsFromFile(uri: Uri, callback: (Boolean) -> Unit) {
-    when (uri.scheme) {
-        "file" -> showImportContactsDialog(uri.path!!, callback)
-        "content" -> {
-            try {
-                val tempFile = copyUriToTempFile(uri, "import-${System.currentTimeMillis()}-$DEFAULT_FILE_NAME")
-                if (tempFile == null) {
-                    toast(org.fossify.commons.R.string.unknown_error_occurred)
-                    return
-                }
-
-                showImportContactsDialog(tempFile.absolutePath, callback)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
-        }
-
-        else -> toast(org.fossify.commons.R.string.invalid_file_format)
+fun SimpleActivity.tryImportContactsFromFile(
+    uri: Uri,
+    requireUriGrant: Boolean = false,
+    callback: (Boolean) -> Unit
+) {
+    // External intents must carry a provider grant. Never open a file:// path
+    // supplied by another app under this application's filesystem identity.
+    if (uri.scheme != "content" || uri.authority.isNullOrBlank() ||
+        (requireUriGrant && checkUriPermission(uri, Process.myPid(), Process.myUid(),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED)) {
+        toast(R.string.vcard_import_invalid_source)
+        callback(false)
+        return
     }
+    ImportContactsDialog(this, { contentResolver.openInputStream(uri) }, callback)
 }
 
+/** Only called by the app's own legacy file picker, not exported intents. */
 fun SimpleActivity.showImportContactsDialog(path: String, callback: (Boolean) -> Unit) {
-    ImportContactsDialog(this, path, callback)
+    ImportContactsDialog(this, { File(path).inputStream() }, callback)
 }

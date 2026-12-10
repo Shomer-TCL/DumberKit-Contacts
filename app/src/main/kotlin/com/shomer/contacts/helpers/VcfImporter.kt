@@ -51,7 +51,7 @@ class VcfImporter(val activity: SimpleActivity) {
                 activity.assets.open(path)
             }
 
-            val ezContacts = Ezvcard.parse(inputStream).all()
+            val ezContacts = inputStream.use { Ezvcard.parse(it).all() }
             for (ezContact in ezContacts) {
                 val structuredName = ezContact.structuredName
                 val prefix = structuredName?.prefixes?.firstOrNull() ?: ""
@@ -199,13 +199,8 @@ class VcfImporter(val activity: SimpleActivity) {
                 val organization = Organization(company, jobPosition)
                 val websites = ezContact.urls.map { it.value } as ArrayList<String>
                 val photoData = ezContact.photos.firstOrNull()?.data
-                val photo = if (photoData != null) {
-                    BitmapFactory.decodeByteArray(photoData, 0, photoData.size)
-                } else {
-                    null
-                }
-
-                val thumbnailUri = savePhoto(photoData)
+                val photo = photoData?.let(::decodeContactPhoto)
+                val thumbnailUri = savePhoto(photo)
                 if (thumbnailUri.isNotEmpty()) {
                     photoUri = thumbnailUri
                 }
@@ -391,22 +386,29 @@ class VcfImporter(val activity: SimpleActivity) {
         else -> StructuredPostal.TYPE_CUSTOM
     }
 
-    private fun savePhoto(byteArray: ByteArray?): String {
-        if (byteArray == null) {
-            return ""
-        }
+    private fun decodeContactPhoto(bytes: ByteArray): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        val longestEdge = maxOf(options.outWidth, options.outHeight)
+        var sampleSize = 1
+        while (longestEdge / sampleSize > 512) sampleSize *= 2
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sampleSize
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
 
+    private fun savePhoto(bitmap: Bitmap?): String {
+        if (bitmap == null) return ""
         val file = activity.getCachePhoto()
-        val bitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
-        var fileOutputStream: FileOutputStream? = null
         try {
-            fileOutputStream = FileOutputStream(file)
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 100, fileOutputStream)
-        } finally {
-            fileOutputStream?.close()
+            val saved = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            if (saved) return activity.getCachePhotoUri(file).toString()
+        } catch (_: Exception) {
+            // An unusable photo should not block the rest of the contact.
         }
-
-        return activity.getCachePhotoUri(file).toString()
+        file.delete()
+        return ""
     }
 
     private fun getPreferredValue(type: String?): Int {

@@ -110,4 +110,7 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="vcard_import_confirm">Add contacts from this vCard to this phone?</string>
+    <string name="vcard_import_invalid_source">Open the vCard through a file picker or share it from another app.</string>
+    <string name="vcard_import_invalid_file">Could not read this vCard. Use a complete .vcf file up to 8 MB with at most 2,000 contacts.</string>
 </resources>
