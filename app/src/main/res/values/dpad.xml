@@ -29,7 +29,6 @@
     <dimen name="dpad_side_action_padding">10dp</dimen>
     <dimen name="dpad_round_add_button_size">64dp</dimen>
     <dimen name="dpad_letter_cell_height">34dp</dimen>
-    <dimen name="dpad_about_key_width">104dp</dimen>
     <!-- no donation dialogs and store links from Commons -->
     <bool name="hide_google_relations">true</bool>
     <dimen name="dpad_settings_row_height">52dp</dimen>
