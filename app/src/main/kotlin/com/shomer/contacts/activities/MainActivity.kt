@@ -52,7 +52,6 @@ import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityMainBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
-import com.shomer.contacts.dialogs.DPAD_OTHER_LETTER
 import com.shomer.contacts.dialogs.DpadLetterDialog
 import com.shomer.contacts.extensions.callContact
 import com.shomer.contacts.extensions.config
@@ -65,6 +64,8 @@ import com.shomer.contacts.fragments.GroupsFragment
 import com.shomer.contacts.fragments.MyViewPagerFragment
 import com.shomer.contacts.helpers.ALL_TABS_MASK
 import com.shomer.contacts.helpers.ContactsChanges
+import com.shomer.contacts.helpers.RefreshQueue
+import com.shomer.contacts.helpers.ContactJumpLetters
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.cancelDpadFocusRetry
@@ -77,7 +78,7 @@ import java.util.Locale
 class MainActivity : SimpleActivity(), RefreshContactsListener {
     private var werePermissionsHandled = false
     private var isFirstResume = true
-    private var isGettingContacts = false
+    private val refreshQueue = RefreshQueue()
     private var focusTopBarOnStart = true
 
     /** Title of a group just created on the Groups tab, focused once the list is reloaded ("" = just the list). */
@@ -309,11 +310,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    /** Same first letter as the list's fast scroller (accents removed), anything else than A–Z under "#". */
-    private fun letterOf(contact: Contact): String {
-        val letter = contact.getFirstLetter()
-        return if (letter.length == 1 && letter[0] in 'A'..'Z') letter else DPAD_OTHER_LETTER
-    }
+    private fun letterOf(contact: Contact): String = ContactJumpLetters.group(contact.getFirstLetter())
 
     /**
      * The neighbouring tabs stay laid out next to the visible one, so up/down could move the focus into their lists,
@@ -1040,11 +1037,11 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun refreshContacts(refreshTabsMask: Int) {
-        if (isDestroyed || isFinishing || isGettingContacts) {
-            return
-        }
+        runOnUiThread { requestContactRefresh(refreshTabsMask) }
+    }
 
-        isGettingContacts = true
+    private fun requestContactRefresh(refreshTabsMask: Int) {
+        if (isDestroyed || isFinishing || !refreshQueue.begin(refreshTabsMask)) return
 
         if (binding.viewPager.adapter == null) {
             binding.viewPager.adapter = ViewPagerAdapter(this, tabsList, config.showTabs)
@@ -1061,7 +1058,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             // finding out the visible accounts queries the database, do it here instead of on the main thread
             val visibleSources = getVisibleContactSources()
             ContactsHelper(this).getContacts { contacts ->
-                showContacts(contacts, visibleSources, refreshTabsMask, focusedPosition, restoreFocus, focusRequest)
+                runOnUiThread {
+                    val pending = refreshQueue.complete()
+                    if (pending != 0) {
+                        if (restoreFocus && focusRequest == focusNavigation && pausedListPosition < 0) pausedListPosition = focusedPosition
+                        requestContactRefresh(refreshTabsMask or pending)
+                    } else {
+                        showContacts(contacts, visibleSources, refreshTabsMask, focusedPosition, restoreFocus, focusRequest)
+                    }
+                }
             }
         }
     }
@@ -1075,7 +1080,6 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         focusRequest: Long
     ) {
         run {
-            isGettingContacts = false
             if (isDestroyed || isFinishing) {
                 return
             }

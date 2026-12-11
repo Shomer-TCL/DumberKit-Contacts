@@ -1,7 +1,6 @@
 package com.shomer.contacts.adapters
 
 import android.graphics.drawable.BitmapDrawable
-import android.util.SparseArray
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
@@ -25,14 +24,14 @@ import com.shomer.contacts.databinding.ItemAddFavoriteWithoutNumberBinding
 import com.shomer.contacts.extensions.config
 
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.ContactSelection
 
 class SelectContactsAdapter(
     val activity: SimpleActivity, var contacts: ArrayList<Contact>, private val selectedContacts: ArrayList<Contact>, private val allowPickMultiple: Boolean,
     recyclerView: MyRecyclerView, private val itemClick: ((Contact) -> Unit)? = null
 ) :
     RecyclerView.Adapter<SelectContactsAdapter.ViewHolder>() {
-    private val itemViews = SparseArray<View>()
-    private val selectedPositions = HashSet<Int>()
+    private val selection = ContactSelection(selectedContacts.map { it.id to it.isPrivate() })
     private val config = activity.config
     private val adjustedPrimaryColor = activity.getProperPrimaryColor()
     private val fontSize = activity.getTextSize()
@@ -43,34 +42,12 @@ class SelectContactsAdapter(
     private var textToHighlight = ""
 
     init {
-        contacts.forEachIndexed { index, contact ->
-            if (selectedContacts.asSequence().map { it.id }.contains(contact.id)) {
-                selectedPositions.add(index)
-            }
-        }
-
         if (recyclerView.itemDecorationCount > 0) {
             recyclerView.removeItemDecorationAt(0)
         }
     }
 
-    private fun toggleItemSelection(select: Boolean, pos: Int) {
-        if (select) {
-            if (itemViews[pos] != null) {
-                selectedPositions.add(pos)
-            }
-        } else {
-            selectedPositions.remove(pos)
-        }
-
-        itemBindingClass.bind(itemViews[pos]).contactCheckbox.isChecked = select
-    }
-
-    fun getSelectedItemsSet(): HashSet<Contact> {
-        val selectedItemsSet = HashSet<Contact>(selectedPositions.size)
-        selectedPositions.forEach { selectedItemsSet.add(contacts[it]) }
-        return selectedItemsSet
-    }
+    fun getSelectedItems() = contacts.filter { selection.contains(it.id to it.isPrivate()) }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val binding = itemBindingClass.inflate(activity.layoutInflater, parent, false)
@@ -79,8 +56,7 @@ class SelectContactsAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val contact = contacts[position]
-        itemViews.put(position, holder.bindView(contact))
-        toggleItemSelection(selectedPositions.contains(position), position)
+        holder.bindView(contact)
     }
 
     override fun getItemCount() = contacts.size
@@ -95,6 +71,8 @@ class SelectContactsAdapter(
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         fun bindView(contact: Contact): View {
             itemBindingClass.bind(itemView).apply {
+                val key = contact.id to contact.isPrivate()
+                contactCheckbox.isChecked = selection.contains(key)
                 contactCheckbox.beVisibleIf(allowPickMultiple)
                 // keypad phones: the row is the one D-pad stop, OK toggles its checkbox
                 contactCheckbox.isFocusable = false
@@ -129,10 +107,11 @@ class SelectContactsAdapter(
                 }
 
                 root.setOnClickListener {
+                    if (bindingAdapterPosition == RecyclerView.NO_POSITION) return@setOnClickListener
                     if (itemClick != null) {
                         itemClick.invoke(contact)
                     } else {
-                        viewClicked(!contactCheckbox.isChecked)
+                        contactCheckbox.isChecked = selection.toggle(key)
                     }
                 }
 
@@ -174,9 +153,6 @@ class SelectContactsAdapter(
             return itemView
         }
 
-        private fun viewClicked(select: Boolean) {
-            toggleItemSelection(select, adapterPosition)
-        }
     }
 
     private sealed interface Binding {

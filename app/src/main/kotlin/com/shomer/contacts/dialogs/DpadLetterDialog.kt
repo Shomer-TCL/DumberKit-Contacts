@@ -13,9 +13,10 @@ import org.fossify.commons.views.MyTextView
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.ContactJumpLetters
 
 private const val COLUMNS = 7
-const val DPAD_OTHER_LETTER = "#"
+private const val DPAD_OTHER_LETTER = ContactJumpLetters.OTHER
 
 // keypad digits and their letters, like on the phone keys
 private val KEY_LETTERS = mapOf(
@@ -39,7 +40,7 @@ class DpadLetterDialog(
     private var lastDigit = -1
 
     init {
-        val letters = ('A'..'Z').map { it.toString() } + listOfNotNull(DPAD_OTHER_LETTER.takeIf { it in availableLetters })
+        val letters = ContactJumpLetters.grid(availableLetters)
         val textColor = activity.getProperTextColor()
         val cellHeight = activity.resources.getDimensionPixelSize(R.dimen.dpad_letter_cell_height)
         val grid = GridLayout(activity).apply {

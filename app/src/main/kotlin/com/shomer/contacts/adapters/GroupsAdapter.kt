@@ -1,5 +1,7 @@
 package com.shomer.contacts.adapters
 
+import android.content.ContentUris
+import android.provider.ContactsContract
 import android.util.TypedValue
 import android.view.Menu
 import android.view.View
@@ -11,7 +13,7 @@ import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getTextSize
 import org.fossify.commons.extensions.groupsDB
 import org.fossify.commons.extensions.highlightTextPart
-import org.fossify.commons.helpers.ContactsHelper
+import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.helpers.TAB_GROUPS
 import org.fossify.commons.helpers.ensureBackgroundThread
@@ -24,6 +26,7 @@ import com.shomer.contacts.databinding.ItemGroupBinding
 import com.shomer.contacts.dialogs.RenameGroupDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.ContactChangeBatch
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
@@ -126,20 +129,7 @@ class GroupsAdapter(
 
     private fun askConfirmDelete(group: Group) {
         val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), "\"${group.title}\"")
-        ConfirmationDialog(activity, question) {
-            ensureBackgroundThread {
-                if (group.isPrivateSecretGroup()) {
-                    activity.groupsDB.deleteGroupId(group.id!!)
-                } else {
-                    ContactsHelper(activity).deleteGroup(group.id!!)
-                }
-                activity.runOnUiThread {
-                    // back into the list (or onto "Create group" when it was the last one), not to the top bar
-                    (activity as? MainActivity)?.focusGroupAfterRefresh = ""
-                    refreshListener?.refreshContacts(TAB_GROUPS)
-                }
-            }
-        }
+        confirmDeleteGroups(question, listOf(group))
     }
 
     private fun renameGroup() {
@@ -151,46 +141,40 @@ class GroupsAdapter(
     }
 
     private fun askConfirmDelete() {
-        val itemsCnt = selectedKeys.size
-        val firstItem = getSelectedItems().first()
-        val items = if (itemsCnt == 1) {
-            "\"${firstItem.title}\""
+        val selected = getSelectedItems()
+        val first = selected.firstOrNull() ?: return
+        val count = selected.size
+        val label = if (count == 1) {
+            "\"${first.title}\""
         } else {
-            resources.getQuantityString(R.plurals.delete_groups, itemsCnt, itemsCnt)
+            resources.getQuantityString(R.plurals.delete_groups, count, count)
         }
-
-        val baseString = org.fossify.commons.R.string.deletion_confirmation
-        val question = String.format(resources.getString(baseString), items)
-
-        ConfirmationDialog(activity, question) {
-            ensureBackgroundThread {
-                deleteGroups()
-            }
-        }
+        val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), label)
+        confirmDeleteGroups(question, selected)
     }
 
-    private fun deleteGroups() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val groupsToRemove = groups.filter { selectedKeys.contains(it.id!!.toInt()) } as ArrayList<Group>
-        val positions = getSelectedItemPositions()
-        groupsToRemove.forEach {
-            if (it.isPrivateSecretGroup()) {
-                activity.groupsDB.deleteGroupId(it.id!!)
-            } else {
-                ContactsHelper(activity).deleteGroup(it.id!!)
-            }
-        }
-        groups.removeAll(groupsToRemove)
-
-        activity.runOnUiThread {
-            if (groups.isEmpty()) {
-                refreshListener?.refreshContacts(TAB_GROUPS)
-                finishActMode()
-            } else {
-                removeSelectedItems(positions)
+    private fun confirmDeleteGroups(question: String, selected: List<Group>) {
+        val batch = ContactChangeBatch(selected.map { it.copy() })
+        ConfirmationDialog(activity, question) {
+            if (!batch.begin()) return@ConfirmationDialog
+            ensureBackgroundThread {
+                val result = batch.apply { group ->
+                    val id = group.id ?: return@apply false
+                    if (group.isPrivateSecretGroup()) {
+                        activity.groupsDB.deleteGroupId(id)
+                        activity.groupsDB.getGroups().none { it.id == id }
+                    } else {
+                        val uri = ContentUris.withAppendedId(ContactsContract.Groups.CONTENT_URI, id)
+                        activity.contentResolver.delete(uri, null, null) > 0
+                    }
+                }
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (result.failed > 0) activity.toast(R.string.group_delete_incomplete)
+                    finishActMode()
+                    (activity as? MainActivity)?.focusGroupAfterRefresh = ""
+                    refreshListener?.refreshContacts(TAB_GROUPS)
+                }
             }
         }
     }

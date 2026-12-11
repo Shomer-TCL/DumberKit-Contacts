@@ -67,6 +67,9 @@ class ContactsAdapter(
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
     private val NEW_GROUP_ID = -1
+    private val contactKeys = ContactSelectionKeys()
+
+    private fun selectionKey(contact: Contact) = contactKeys.key(contact.id, contact.isPrivate())
 
     private var config = activity.config
     private var textToHighlight = highlightText
@@ -140,9 +143,9 @@ class ContactsAdapter(
 
     override fun getIsItemSelectable(position: Int) = true
 
-    override fun getItemSelectionKey(position: Int) = contactItems.getOrNull(position)?.id
+    override fun getItemSelectionKey(position: Int) = contactItems.getOrNull(position)?.let(::selectionKey)
 
-    override fun getItemKeyPosition(key: Int) = contactItems.indexOfFirst { it.id == key }
+    override fun getItemKeyPosition(key: Int) = contactItems.indexOfFirst { selectionKey(it) == key }
 
     override fun onActionModeCreated() {
         notifyDataSetChanged()
@@ -189,14 +192,15 @@ class ContactsAdapter(
 
     override fun getItemCount() = contactItems.size
 
-    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { it.id == key }
+    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { selectionKey(it) == key }
 
     fun updateItems(newItems: List<Contact>, highlightText: String = "") {
         if (newItems.hashCode() != contactItems.hashCode()) {
+            finishActMode()
+            contactKeys.clear()
             contactItems = newItems.toMutableList()
             textToHighlight = highlightText
             notifyDataSetChanged()
-            finishActMode()
         } else if (textToHighlight != highlightText) {
             textToHighlight = highlightText
             notifyDataSetChanged()
@@ -246,7 +250,7 @@ class ContactsAdapter(
     /** Reuses the multi-select actions for a single contact. They read the selection right away, so it can be cleared after. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
         selectedKeys.clear()
-        selectedKeys.add(contact.id)
+        selectedKeys.add(selectionKey(contact))
         action()
         selectedKeys.clear()
     }
@@ -419,7 +423,7 @@ class ContactsAdapter(
         }
     }
 
-    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(it.id) } as ArrayList<Contact>
+    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(selectionKey(it)) } as ArrayList<Contact>
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
@@ -432,7 +436,7 @@ class ContactsAdapter(
         view.apply {
             setupViewBackground(activity)
             applyDpadFocusHighlight()
-            findViewById<ConstraintLayout>(org.fossify.commons.R.id.item_contact_frame)?.isSelected = selectedKeys.contains(contact.id)
+            findViewById<ConstraintLayout>(org.fossify.commons.R.id.item_contact_frame)?.isSelected = selectedKeys.contains(selectionKey(contact))
             val fullName = contact.getNameToDisplay()
             findViewById<TextView>(org.fossify.commons.R.id.item_contact_name).text = if (textToHighlight.isEmpty()) fullName else {
                 val normalizedFullName = fullName.normalizeString()

@@ -12,6 +12,7 @@ import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.SelectContactsAdapter
 import com.shomer.contacts.databinding.DialogSelectContactBinding
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.ContactSelection
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import java.util.Locale
@@ -23,6 +24,7 @@ class SelectContactsDialog(
     private var dialog: AlertDialog? = null
     private val binding = DialogSelectContactBinding.inflate(activity.layoutInflater)
     private var initiallySelectedContacts = ArrayList<Contact>()
+    private var selectionSubmitted = false
 
     init {
         var allContacts = initialContacts
@@ -117,14 +119,13 @@ class SelectContactsDialog(
     }
 
     private fun dialogConfirmed() {
-        ensureBackgroundThread {
-            val adapter = binding.selectContactList.adapter as? SelectContactsAdapter
-            val selectedContacts = adapter?.getSelectedItemsSet()?.toList() ?: ArrayList()
-
-            val newlySelectedContacts = selectedContacts.filter { !initiallySelectedContacts.contains(it) } as ArrayList
-            val unselectedContacts = initiallySelectedContacts.filter { !selectedContacts.contains(it) } as ArrayList
-            callback(newlySelectedContacts, unselectedContacts)
+        if (selectionSubmitted) return
+        val adapter = binding.selectContactList.adapter as? SelectContactsAdapter ?: return
+        selectionSubmitted = true
+        val (added, removed) = ContactSelection.diff(initiallySelectedContacts, adapter.getSelectedItems()) {
+            it.id to it.isPrivate()
         }
+        ensureBackgroundThread { callback(added, removed) }
     }
 
     private fun setupFastscroller(allContacts: ArrayList<Contact>) {

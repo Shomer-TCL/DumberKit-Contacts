@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picker_read_permission_required">Allow Contacts access to pick a contact.</string>
+    <string name="picker_contact_unavailable">That contact detail is no longer available.</string>
+    <string name="select_contact_detail">Choose a contact detail</string>
+    <string name="group_delete_incomplete">Some selected groups could not be deleted.</string>
+    <string name="group_rename_failed">The group could not be renamed. Try again.</string>
+</resources>

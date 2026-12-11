@@ -3,12 +3,15 @@ package com.shomer.contacts.activities
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.ContentUris
+import androidx.appcompat.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.view.KeyEvent
+import androidx.core.view.doOnLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.viewpager.widget.ViewPager
 import org.fossify.commons.databinding.BottomTablayoutItemBinding
@@ -28,6 +31,8 @@ import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
 import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import com.shomer.contacts.helpers.focusedAdapterPosition
+import com.shomer.contacts.helpers.ContactPickerPolicy
+import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
 class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
@@ -43,10 +48,10 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     private val binding by viewBinding(ActivityInsertEditContactBinding::inflate)
 
-    private val contactsFavoritesList = arrayListOf(
-        TAB_CONTACTS,
-        TAB_FAVORITES
-    )
+    private val contactsFavoritesList = arrayListOf(TAB_CONTACTS, TAB_FAVORITES)
+    private lateinit var visibleTabs: List<Int>
+    private val refreshQueue = RefreshQueue()
+    private var isResolvingSelection = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,12 +62,9 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             padBottomImeAndSystem = listOf(binding.insertEditTabsHolder),
         )
 
+        visibleTabs = ContactPickerPolicy.tabs(config.showTabs)
         if (isSelectContactIntent) {
-            specialMimeType = when (intent.data) {
-                Email.CONTENT_URI -> Email.CONTENT_ITEM_TYPE
-                Phone.CONTENT_URI -> Phone.CONTENT_ITEM_TYPE
-                else -> null
-            }
+            specialMimeType = ContactPickerPolicy.fieldType(intent.data, intent.type)
         }
 
         binding.newContactHolder.beGoneIf(isSelectContactIntent)
@@ -74,9 +76,13 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
         setupTabs()
 
-        // we do not really care about the permission request result. Even if it was denied, load private contacts
-        handlePermission(PERMISSION_READ_CONTACTS) {
-            if (it) {
+        handlePermission(PERMISSION_READ_CONTACTS) { granted ->
+            if (isSelectContactIntent) {
+                if (granted) initFragments() else {
+                    toast(R.string.picker_read_permission_required)
+                    finish()
+                }
+            } else if (granted) {
                 handlePermission(PERMISSION_WRITE_CONTACTS) {
                     handlePermission(PERMISSION_GET_ACCOUNTS) {
                         initFragments()
@@ -159,7 +165,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (resultCode == Activity.RESULT_OK) {
+        if (resultCode == Activity.RESULT_OK && requestCode in listOf(START_INSERT_ACTIVITY, START_EDIT_ACTIVITY)) {
             hideKeyboard()
             finish()
         }
@@ -188,7 +194,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             }
         })
 
-        binding.viewPager.onGlobalLayout {
+        binding.viewPager.doOnLayout {
             refreshContacts(getTabsMask())
         }
 
@@ -207,16 +213,13 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     private fun setupTabs() {
         binding.insertEditTabsHolder.removeAllTabs()
-        contactsFavoritesList.forEachIndexed { index, value ->
-            if (config.showTabs and value != 0) {
-                binding.insertEditTabsHolder.newTab().setCustomView(org.fossify.commons.R.layout.bottom_tablayout_item).apply tab@{
-                    customView?.let {
-                        BottomTablayoutItemBinding.bind(it)
-                    }?.apply {
-                        tabItemIcon.setImageDrawable(getTabIcon(index))
-                        tabItemLabel.text = getTabLabel(index)
-                        binding.insertEditTabsHolder.addTab(this@tab)
-                    }
+        visibleTabs.forEach { tab ->
+            val index = contactsFavoritesList.indexOf(tab)
+            binding.insertEditTabsHolder.newTab().setCustomView(org.fossify.commons.R.layout.bottom_tablayout_item).apply tab@{
+                customView?.let { BottomTablayoutItemBinding.bind(it) }?.apply {
+                    tabItemIcon.setImageDrawable(getTabIcon(index))
+                    tabItemLabel.text = getTabLabel(index)
+                    binding.insertEditTabsHolder.addTab(this@tab)
                 }
             }
         }
@@ -236,7 +239,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     private fun getCurrentFragment(): MyViewPagerFragment<*>? {
-        return if (binding.viewPager.currentItem == 0) {
+        return if (visibleTabs.getOrNull(binding.viewPager.currentItem) == TAB_CONTACTS) {
             findViewById(R.id.contacts_fragment)
         } else {
             findViewById(R.id.favorites_fragment)
@@ -276,49 +279,41 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     )
 
     override fun refreshContacts(refreshTabsMask: Int) {
-        if (isDestroyed || isFinishing) {
-            return
-        }
-
-        if (binding.viewPager.adapter == null) {
-            binding.viewPager.adapter = ViewPagerAdapter(this, contactsFavoritesList, getTabsMask())
-        }
-
-        ContactsHelper(this).getContacts {
-            if (isDestroyed || isFinishing) {
-                return@getContacts
+        runOnUiThread refresh@{
+            if (isDestroyed || isFinishing || !refreshQueue.begin(refreshTabsMask)) return@refresh
+            if (binding.viewPager.adapter == null) {
+                binding.viewPager.adapter = ViewPagerAdapter(this, contactsFavoritesList, getTabsMask())
             }
 
-            val contacts = it.filter {
-                if (specialMimeType != null) {
-                    val hasRequiredValues = when (specialMimeType) {
-                        Email.CONTENT_ITEM_TYPE -> it.emails.isNotEmpty()
-                        Phone.CONTENT_ITEM_TYPE -> it.phoneNumbers.isNotEmpty()
-                        else -> true
+            val mime = specialMimeType
+            ensureBackgroundThread {
+                val sources = getVisibleContactSources()
+                ContactsHelper(this).getContacts { result ->
+                    val contacts = result.filterTo(ArrayList()) { contact ->
+                        ContactPickerPolicy.canShow(isSelectContactIntent, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
                     }
-                    !it.isPrivate() && hasRequiredValues
-                } else {
-                    true
-                }
-            } as ArrayList<Contact>
-
-            val placeholderText = when (specialMimeType) {
-                Email.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_emails)
-                Phone.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_phone_numbers)
-                else -> null
-            }
-
-            if (refreshTabsMask and TAB_CONTACTS != 0) {
-                findViewById<MyViewPagerFragment<*>>(R.id.contacts_fragment)?.apply {
-                    skipHashComparing = true
-                    refreshContacts(contacts, placeholderText)
-                }
-            }
-
-            if (refreshTabsMask and TAB_FAVORITES != 0) {
-                findViewById<MyViewPagerFragment<*>>(R.id.favorites_fragment)?.apply {
-                    skipHashComparing = true
-                    refreshContacts(contacts, placeholderText)
+                    runOnUiThread publish@{
+                        if (isDestroyed || isFinishing) return@publish
+                        val pending = refreshQueue.complete()
+                        if (pending != 0) {
+                            refreshContacts(refreshTabsMask or pending)
+                            return@publish
+                        }
+                        val placeholder = when (mime) {
+                            Email.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_emails)
+                            Phone.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_phone_numbers)
+                            else -> null
+                        }
+                        val panes = listOf(TAB_CONTACTS to R.id.contacts_fragment, TAB_FAVORITES to R.id.favorites_fragment)
+                        panes.forEach { (tab, id) ->
+                            if (refreshTabsMask and tab != 0) {
+                                findViewById<MyViewPagerFragment<*>>(id)?.apply {
+                                    skipHashComparing = true
+                                    refreshContacts(contacts, placeholder, sources)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -327,12 +322,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     override fun contactClicked(contact: Contact) {
         hideKeyboard()
         if (isSelectContactIntent) {
-            Intent().apply {
-                data = getResultUri(contact)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                setResult(RESULT_OK, this)
-            }
-            finish()
+            resolvePickedContact(contact)
         } else {
             val phoneNumber = getPhoneNumberFromIntent(intent) ?: ""
             val email = getEmailFromIntent(intent) ?: ""
@@ -354,15 +344,53 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    private fun getResultUri(contact: Contact): Uri {
-        return when {
-            specialMimeType != null -> {
-                val contactId = ContactsHelper(this).getContactMimeTypeId(contact.id.toString(), specialMimeType!!)
-                Uri.withAppendedPath(ContactsContract.Data.CONTENT_URI, contactId)
-            }
-
-            else -> getContactPublicUri(contact)
+    private fun resolvePickedContact(contact: Contact) {
+        if (isResolvingSelection || contact.isPrivate()) return
+        val mime = specialMimeType
+        if (mime == null) {
+            returnPickedUri(getContactPublicUri(contact))
+            return
         }
+
+        isResolvingSelection = true
+        ensureBackgroundThread {
+            val rows = runCatching {
+                val projection = arrayOf(ContactsContract.Data._ID, ContactsContract.Data.DATA1)
+                val selection = "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?"
+                val args = arrayOf(contact.id.toString(), mime)
+                contentResolver.query(ContactsContract.Data.CONTENT_URI, projection, selection, args, "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, ${ContactsContract.Data.IS_PRIMARY} DESC, ${ContactsContract.Data._ID}")?.use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            val value = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
+                            add(ContactPickerPolicy.Field(cursor.getLong(0), value))
+                        }
+                    }
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                when (rows.size) {
+                    0 -> {
+                        isResolvingSelection = false
+                        toast(R.string.picker_contact_unavailable)
+                    }
+                    1 -> returnPickedField(rows.single())
+                    else -> AlertDialog.Builder(this)
+                        .setTitle(R.string.select_contact_detail)
+                        .setItems(rows.map { it.value }.toTypedArray()) { _, index -> returnPickedField(rows[index]) }
+                        .setNegativeButton(org.fossify.commons.R.string.cancel, null)
+                        .show().setOnDismissListener { isResolvingSelection = false }
+                }
+            }
+        }
+    }
+
+    private fun returnPickedField(field: ContactPickerPolicy.Field) =
+        returnPickedUri(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, field.id))
+
+    private fun returnPickedUri(uri: Uri) {
+        setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        finish()
     }
 
     private fun createNewContact() {
@@ -409,11 +437,5 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    private fun getTabsMask(): Int {
-        var mask = TAB_CONTACTS
-        if (config.showTabs and TAB_FAVORITES != 0) {
-            mask += TAB_FAVORITES
-        }
-        return mask
-    }
+    private fun getTabsMask() = visibleTabs.reduce { current, tab -> current or tab }
 }
