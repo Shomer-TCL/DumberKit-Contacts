@@ -30,6 +30,12 @@ internal class FocusedContactPress<T : Any> {
     private var target: T? = null
     private var held = false
 
+    fun cancel() {
+        active = null
+        target = null
+        held = false
+    }
+
     fun handle(key: ContactPress.Identity, action: Int, repeat: Int, cancelled: Boolean, current: T?): Result {
         if (isFreshContactPress(action, repeat, cancelled)) {
             active = if (current != null) key else null

@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
@@ -65,6 +66,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.manage_automatic_backups) { dialog ->
+                    installOwnedDpadDialog(dialog, activity)
                     binding.backupContactsFilename.moveFocusOnUpDown()
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         if (binding.backupContactSourcesList.adapter == null) {

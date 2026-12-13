@@ -79,7 +79,7 @@ class DpadLetterDialog(
 
         activity.setupDialogStuff(grid, builder, R.string.dpad_jump_to_letter) { alertDialog ->
             dialog = alertDialog
-            installOwnedDpadDialog(alertDialog, activity, ::handleDigit)
+            installOwnedDpadDialog(alertDialog, activity, onOtherKey = ::handleDigit)
             val start = cells[currentLetter]?.takeIf { it.isFocusable } ?: cells.values.firstOrNull { it.isFocusable }
             grid.post { start?.requestFocus() }
         }

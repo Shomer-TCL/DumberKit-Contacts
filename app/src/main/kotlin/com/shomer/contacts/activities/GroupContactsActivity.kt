@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.NavigationIcon
@@ -29,7 +28,9 @@ import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.helpers.GROUP
 import com.shomer.contacts.helpers.ContactsListState
 import com.shomer.contacts.helpers.ContactChangeBatch
-import com.shomer.contacts.helpers.updateContactRingtone
+import com.shomer.contacts.helpers.GroupRosterProof
+import com.shomer.contacts.helpers.groupProof
+import com.shomer.contacts.helpers.updateGroupMemberRingtone
 import com.shomer.contacts.helpers.LOCATION_GROUP_CONTACTS
 import com.shomer.contacts.helpers.makeRoundAddButton
 import com.shomer.contacts.helpers.dpadCompactTopBar
@@ -44,15 +45,19 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     private var groupContacts = ArrayList<Contact>()
     private var wasInit = false
     private val refreshState = ContactsListState()
-    private var pendingRingtoneTargets: List<Contact>? = null
+    private var pendingRingtoneProof: GroupRosterProof? = null
+    private var ringtoneWriteInProgress = false
     private val memberLoad = com.shomer.contacts.helpers.ProviderLoadDeadline()
     private var confirmingMembers = false
     private val binding by viewBinding(ActivityGroupContactsBinding::inflate)
     lateinit var group: Group
 
-    protected val INTENT_SELECT_RINGTONE = 600
-
-    protected var contact: Contact? = null
+    private companion object {
+        const val INTENT_SELECT_RINGTONE = 600
+        const val STATE_RINGTONE_GROUP = "ringtone_group"
+        const val STATE_RINGTONE_PROOF = "ringtone_proof"
+        const val STATE_RINGTONE_INTERRUPTED = "ringtone_interrupted"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +75,16 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             return
         }
         group = supplied
+        savedInstanceState?.let { state ->
+            val groupId = state.getLong(STATE_RINGTONE_GROUP)
+            val digest = state.getString(STATE_RINGTONE_PROOF)
+            if (groupId == supplied.id && digest != null) {
+                pendingRingtoneProof = GroupRosterProof.restore(groupId, digest)
+            }
+            if (state.getBoolean(STATE_RINGTONE_INTERRUPTED)) {
+                toast(R.string.contacts_group_ringtone_interrupted)
+            }
+        }
         binding.groupContactsToolbar.title = group.title
 
         // keypad phones: no floating button and no toolbar icons, everything is in the Menu key's popup
@@ -165,19 +180,40 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         return true
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingRingtoneProof?.let {
+            outState.putLong(STATE_RINGTONE_GROUP, it.groupId)
+            outState.putString(STATE_RINGTONE_PROOF, it.digest)
+        }
+        // Never replay a write whose outcome was not observed.
+        outState.putBoolean(STATE_RINGTONE_INTERRUPTED, ringtoneWriteInProgress)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (requestCode == INTENT_SELECT_RINGTONE) {
-            val intended = pendingRingtoneTargets
-            pendingRingtoneTargets = null
-            if (resultCode != Activity.RESULT_OK || intended == null) return
-            val extras = resultData?.extras ?: return
-            if (extras.containsKey(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)) {
-                val uri = extras.getParcelable<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-                withFreshMembers(intended) { members ->
-                    setRingtoneOnSelected(ContactChangeBatch(members), uri)
-                }
-            }
+        if (requestCode != INTENT_SELECT_RINGTONE) return
+        val proof = pendingRingtoneProof
+        pendingRingtoneProof = null
+        if (resultCode != Activity.RESULT_OK) return
+        if (proof == null || !::group.isInitialized || proof.groupId != group.id) {
+            toast(R.string.contacts_group_ringtone_retry)
+            return
+        }
+        val chosen = runCatching {
+            val extras = checkNotNull(resultData?.extras)
+            check(extras.containsKey(RingtoneManager.EXTRA_RINGTONE_PICKED_URI))
+            val value = extras.get(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            check(value == null || value is Uri)
+            value as? Uri
+        }
+        if (chosen.isFailure) {
+            toast(R.string.contacts_group_ringtone_retry)
+            return
+        }
+        ringtoneWriteInProgress = true
+        withFreshMembers(proof, onUnavailable = { ringtoneWriteInProgress = false }) { members ->
+            setRingtoneOnSelected(proof.groupId, ContactChangeBatch(members), chosen.getOrNull())
         }
     }
 
@@ -217,38 +253,47 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         }
     }
 
-    /** Refresh the actual group before opening a composer and again after returning from ringtone selection. */
-    private fun withFreshMembers(expected: List<Contact>, action: (ArrayList<Contact>) -> Unit) {
-        if (!::group.isInitialized || confirmingMembers || isFinishing || isDestroyed) return
-        if (expected.isEmpty()) {
-            toast(org.fossify.commons.R.string.no_contacts_found)
+    /** Re-read the actual provider membership and displayed details, never a saved Contact object. */
+    private fun withFreshMembers(
+        expected: GroupRosterProof?,
+        onUnavailable: () -> Unit = {},
+        action: (ArrayList<Contact>) -> Unit
+    ) {
+        if (!::group.isInitialized || confirmingMembers || isFinishing || isDestroyed) {
+            onUnavailable()
             return
         }
-        val id = group.id ?: return
-        val displayed = groupFingerprint(expected)
+        if (expected == null || expected.groupId != group.id) {
+            toast(org.fossify.commons.R.string.no_contacts_found)
+            onUnavailable()
+            return
+        }
+        val id = expected.groupId
         confirmingMembers = true
         val request = memberLoad.begin {
             confirmingMembers = false
+            onUnavailable()
             if (!isFinishing && !isDestroyed) toast(R.string.contacts_load_timed_out)
         }
-        ContactsHelper(this).getContacts { contacts ->
-            val fresh = contacts.filterTo(ArrayList()) { person -> person.groups.any { it.id == id } }
-            runOnUiThread {
-                if (!memberLoad.finish(request)) return@runOnUiThread
-                confirmingMembers = false
-                if (isFinishing || isDestroyed || group.id != id) return@runOnUiThread
-                if (displayed != groupFingerprint(fresh)) {
-                    toast(R.string.contacts_group_members_changed)
-                    refreshContacts()
-                } else action(fresh)
+        ensureBackgroundThread {
+            ContactsHelper(this).getContacts { contacts ->
+                val fresh = contacts.filterTo(ArrayList()) { person -> person.groups.any { it.id == id } }
+                val actual = groupProof(id, fresh)
+                runOnUiThread {
+                    if (!memberLoad.finish(request)) return@runOnUiThread
+                    confirmingMembers = false
+                    if (isFinishing || isDestroyed || group.id != id) {
+                        onUnavailable()
+                        return@runOnUiThread
+                    }
+                    if (expected != actual) {
+                        onUnavailable()
+                        toast(R.string.contacts_group_members_changed)
+                        refreshContacts()
+                    } else action(fresh)
+                }
             }
         }
-    }
-
-    private fun groupFingerprint(contacts: List<Contact>) = contacts.associate {
-        (it.id to it.isPrivate()) to Triple(it.getNameToDisplay(),
-            it.phoneNumbers.map { number -> number.value to number.isPrimary },
-            it.emails.map { address -> address.value })
     }
 
     override fun onDestroy() {
@@ -256,17 +301,25 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         super.onDestroy()
     }
 
-    private fun sendSMSToGroup() = withFreshMembers(groupContacts.toList()) { sendSMSToContacts(it) }
+    private fun displayedProof() =
+        if (::group.isInitialized) group.id?.let { groupProof(it, groupContacts) } else null
 
-    private fun sendEmailToGroup() = withFreshMembers(groupContacts.toList()) { sendEmailToContacts(it) }
+    private fun sendSMSToGroup() = withFreshMembers(displayedProof()) { sendSMSToContacts(it) }
 
-    private fun assignRingtoneToGroup() = withFreshMembers(groupContacts.toList()) { fresh ->
-        pendingRingtoneTargets = fresh.distinctBy { it.id to it.isPrivate() }
-        try {
-            startActivityForResult(getRingtonePickerIntent(), INTENT_SELECT_RINGTONE)
-        } catch (e: Exception) {
-            pendingRingtoneTargets = null
-            showErrorToast(e)
+    private fun sendEmailToGroup() = withFreshMembers(displayedProof()) { sendEmailToContacts(it) }
+
+    private fun assignRingtoneToGroup() {
+        if (pendingRingtoneProof != null || ringtoneWriteInProgress) return
+        val proof = displayedProof()
+        withFreshMembers(proof) {
+            if (proof == null) return@withFreshMembers
+            pendingRingtoneProof = proof
+            try {
+                startActivityForResult(getRingtonePickerIntent(), INTENT_SELECT_RINGTONE)
+            } catch (e: Exception) {
+                pendingRingtoneProof = null
+                showErrorToast(e)
+            }
         }
     }
 
@@ -346,13 +399,17 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         }
     }
 
-    private fun setRingtoneOnSelected(batch: ContactChangeBatch<Contact>, uri: Uri?) {
-        if (!batch.begin()) return
+    private fun setRingtoneOnSelected(groupId: Long, batch: ContactChangeBatch<Contact>, uri: Uri?) {
+        if (!batch.begin()) {
+            ringtoneWriteInProgress = false
+            return
+        }
         val path = ContactChangeBatch.ringtoneValue(uri?.toString())
         ensureBackgroundThread {
-            val result = batch.apply { updateContactRingtone(it, path) }
-            if (result.failed > 0) runOnUiThread {
-                if (!isFinishing && !isDestroyed) toast(
+            val result = batch.apply { updateGroupMemberRingtone(groupId, it, path) }
+            runOnUiThread {
+                ringtoneWriteInProgress = false
+                if (result.failed > 0 && !isFinishing && !isDestroyed) toast(
                     if (result.saved == 0) R.string.contact_ringtone_failed else R.string.contacts_batch_partial
                 )
             }

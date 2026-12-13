@@ -7,7 +7,6 @@ import android.provider.ContactsContract.CommonDataKinds
 import android.provider.ContactsContract.CommonDataKinds.Im
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
-import ezvcard.Ezvcard
 import ezvcard.VCard
 import org.fossify.commons.extensions.getCachePhoto
 import org.fossify.commons.extensions.groupsDB
@@ -29,8 +28,6 @@ import java.util.Locale
 
 /** Converts and writes one contact at a time, without retaining an Activity. */
 internal class VcfImporter(private val context: Context) {
-    fun read(file: File): List<VCard> = file.inputStream().use { Ezvcard.parse(it).all() }
-
     fun insert(ezContact: VCard, target: PinnedLocalAccount): ImportOutcome {
         val structuredName = ezContact.structuredName
         val prefix = structuredName?.prefixes?.firstOrNull() ?: ""

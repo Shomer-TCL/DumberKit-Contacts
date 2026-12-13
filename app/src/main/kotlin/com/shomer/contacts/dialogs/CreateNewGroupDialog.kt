@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.activities.BaseSimpleActivity
@@ -22,6 +23,7 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.create_new_group) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
                     binding.groupName.moveFocusOnUpDown()
                     alertDialog.showKeyboard(binding.groupName)
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(View.OnClickListener {
@@ -31,6 +33,8 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
                             return@OnClickListener
                         }
 
+                        val positive = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        positive.isEnabled = false
                         val contactSources = ArrayList<ContactSource>()
                         ContactsHelper(activity).getContactSources {
                             it.mapTo(contactSources) { ContactSource(it.name, it.type, it.publicName) }
@@ -41,12 +45,16 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
                             }
 
                             activity.runOnUiThread {
+                                if (!alertDialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                                positive.isEnabled = true
                                 if (items.size == 1) {
                                     createGroupUnder(name, contactSources.first(), alertDialog)
                                 } else {
                                     DpadRadioGroupDialog(activity, items, titleId = R.string.create_group_under_account) {
                                         val contactSource = contactSources[it as Int]
-                                        createGroupUnder(name, contactSource, alertDialog)
+                                        if (alertDialog.isShowing && !activity.isFinishing && !activity.isDestroyed) {
+                                            createGroupUnder(name, contactSource, alertDialog)
+                                        }
                                     }
                                 }
                             }

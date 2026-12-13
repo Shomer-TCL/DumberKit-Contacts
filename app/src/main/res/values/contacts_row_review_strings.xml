@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="contacts_delete_review_again">Could not safely delete. Refresh Contacts and review the contact again.</string>
+    <string name="contacts_confirm_copy_only">This contact has a photo or account details that cannot be moved completely. Save a copy to the selected account and keep the original? Groups will not be copied.</string>
+    <string name="contacts_discard_edits">Discard edits</string>
+    <string name="contacts_open_dial_preview">Open the dialer for %1$s?</string>
+</resources>

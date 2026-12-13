@@ -6,7 +6,11 @@ import org.fossify.commons.extensions.isDynamicTheme
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.helpers.isSPlus
 import com.shomer.contacts.databinding.DialogDatePickerBinding
-import org.joda.time.DateTime
+import java.time.LocalDate
+import com.shomer.contacts.helpers.ContactDateInput
+import com.shomer.contacts.helpers.YEARLESS_CONTACT_DATE_YEAR
+import com.shomer.contacts.helpers.contactDateWithYear
+import com.shomer.contacts.helpers.resolveContactDateInput
 import java.util.Calendar
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -37,8 +41,6 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         )
     )
 
-    /** The day / month / year columns, left to right. */
-    private val columns by lazy { binding.datePicker.findNumberPickers() }
     private var typedColumn: NumberPicker? = null
     private var typedDigits = ""
     private var lastDigitTime = 0L
@@ -49,23 +51,18 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this) { alertDialog ->
-                    val today = Calendar.getInstance()
-                    var year = today.get(Calendar.YEAR)
-                    var month = today.get(Calendar.MONTH)
-                    var day = today.get(Calendar.DAY_OF_MONTH)
-
-                    if (defaultDate.isNotEmpty()) {
-                        val ignoreYear = defaultDate.startsWith("-")
-                        binding.hideYear.isChecked = ignoreYear
-
-                        if (ignoreYear) {
-                            month = defaultDate.substring(2, 4).toInt() - 1
-                            day = defaultDate.substring(5, 7).toInt()
-                        } else {
-                            year = defaultDate.substring(0, 4).toInt()
-                            month = defaultDate.substring(5, 7).toInt() - 1
-                            day = defaultDate.substring(8, 10).toInt()
-                        }
+                    val today = LocalDate.now()
+                    val initial = resolveContactDateInput(defaultDate, today)
+                    var datedYear = if (initial.hideYear) today.year else initial.date.year
+                    binding.hideYear.isChecked = initial.hideYear
+                    binding.hideYear.setOnCheckedChangeListener { _, hideYear ->
+                        val date = pickerDate()
+                        if (hideYear) datedYear = date.year
+                        val minYear = Calendar.getInstance().apply { timeInMillis = binding.datePicker.minDate }.get(Calendar.YEAR)
+                        val maxYear = Calendar.getInstance().apply { timeInMillis = binding.datePicker.maxDate }.get(Calendar.YEAR)
+                        showDate(contactDateWithYear(date, if (hideYear) YEARLESS_CONTACT_DATE_YEAR else datedYear, minYear, maxYear))
+                        updateYearColumnEnabled(hideYear)
+                        clearTypedDigits()
                     }
 
                     if (activity.isDynamicTheme() && isSPlus()) {
@@ -74,7 +71,8 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                         binding.datePicker.setBackgroundColor(dialogBackgroundColor)
                     }
 
-                    binding.datePicker.updateDate(year, month, day)
+                    showDate(initial.date)
+                    updateYearColumnEnabled(initial.hideYear)
                     setupKeypadInput(alertDialog)
                 }
             }
@@ -85,7 +83,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
      * into the focused column (e.g. 1985 in the year column, 15 for the day, 8 for August).
      */
     private fun setupKeypadInput(alertDialog: AlertDialog) {
-        columns.forEach { it.applyDpadFocusHighlight() }
+        activeColumns().forEach { it.applyDpadFocusHighlight() }
         binding.hideYear.applyDpadFocusHighlight()
         if (!activity.isDynamicTheme()) {
             val backgroundColor = activity.getProperBackgroundColor()
@@ -94,18 +92,26 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
             binding.hideYear.setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), backgroundColor)
         }
 
-        binding.datePicker.post { columns.firstOrNull()?.requestFocusFromTouch() }
+        binding.datePicker.post {
+            if (alertDialog.isShowing && binding.datePicker.isAttachedToWindow) {
+                activeColumns().firstOrNull()?.requestFocusFromTouch()
+            }
+        }
 
         installOwnedDpadDialog(alertDialog, activity) owned@{ keyCode, event ->
             // left/right walk one row: day → month → year → hide year → Cancel → OK (up/down change the values)
             if (event.action == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                val columns = activeColumns()
                 val chain = columns + listOfNotNull(
                     binding.hideYear,
                     alertDialog.getButton(AlertDialog.BUTTON_NEGATIVE),
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 ).filter { it.isShown }
-                val index = chain.indexOf(alertDialog.currentFocus)
+                val focus = alertDialog.currentFocus
+                val focused = focusedColumn(focus) ?: focus
+                val index = if (focused == null) -1 else chain.indexOf(focused)
                 if (index != -1) {
+                    clearTypedDigits()
                     val next = if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) index + 1 else index - 1
                     chain.getOrNull(next)?.requestFocus()
                     return@owned true
@@ -113,7 +119,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
             }
 
             val digit = keyCode - KeyEvent.KEYCODE_0
-            val column = alertDialog.currentFocus as? NumberPicker
+            val column = focusedColumn(alertDialog.currentFocus)?.takeIf { it.isEnabled }
             if (digit !in 0..9 || column == null || fieldOf(column) == null) return@owned false
             if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return@owned true
 
@@ -169,6 +175,31 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         picker.updateDate(year, month, day.coerceAtMost(maxDay))
     }
 
+    private fun activeColumns(): List<NumberPicker> = binding.datePicker.findNumberPickers().filter { it.isEnabled }
+
+    private fun focusedColumn(focus: View?): NumberPicker? {
+        var view = focus
+        while (view != null && view !== binding.datePicker) {
+            if (view is NumberPicker) return view
+            view = view.parent as? View
+        }
+        return null
+    }
+
+    private fun updateYearColumnEnabled(hideYear: Boolean) {
+        binding.datePicker.findNumberPickers().firstOrNull { fieldOf(it) == DateField.YEAR }?.isEnabled = !hideYear
+    }
+
+    private fun pickerDate(): LocalDate = binding.datePicker.let { LocalDate.of(it.year, it.month + 1, it.dayOfMonth) }
+
+    private fun showDate(date: LocalDate) = binding.datePicker.updateDate(date.year, date.monthValue - 1, date.dayOfMonth)
+
+    private fun clearTypedDigits() {
+        typedColumn = null
+        typedDigits = ""
+        lastDigitTime = 0L
+    }
+
     private enum class DateField { YEAR, MONTH, DAY }
 
     private fun fieldOf(column: NumberPicker): DateField? = when (runCatching {
@@ -196,17 +227,6 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
     }
 
     private fun dialogConfirmed() {
-        val year = binding.datePicker.year
-        val month = binding.datePicker.month + 1
-        val day = binding.datePicker.dayOfMonth
-        val date = DateTime().withDate(year, month, day).withTimeAtStartOfDay()
-
-        val tag = if (binding.hideYear.isChecked) {
-            date.toString("--MM-dd")
-        } else {
-            date.toString("yyyy-MM-dd")
-        }
-
-        callback(tag)
+        callback(ContactDateInput(pickerDate(), binding.hideYear.isChecked).tag())
     }
 }

@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import android.app.Activity
 import android.view.ViewGroup
 import android.widget.RadioGroup
@@ -41,6 +42,7 @@ class ChooseSocialDialog(val activity: Activity, actions: ArrayList<SocialAction
 
         builder.apply {
             activity.setupDialogStuff(binding.root, this) { alertDialog ->
+                installOwnedDpadDialog(alertDialog, activity)
                 dialog = alertDialog
             }
         }

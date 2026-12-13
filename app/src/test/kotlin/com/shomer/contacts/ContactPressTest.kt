@@ -44,6 +44,15 @@ class ContactPressTest {
         assertEquals(Result.CONSUME, state.handle(press, KeyEvent.ACTION_UP, 0, false, original))
     }
 
+    @Test fun confirmationNeverActivatesWhenFocusLeavesAndReturnsBeforeRelease() {
+        val state = FocusedContactPress<Any>()
+        val press = ContactPress.Identity(23, 55, 1)
+        val confirm = Any()
+        assertEquals(Result.CONSUME, state.handle(press, KeyEvent.ACTION_DOWN, 0, false, confirm))
+        state.cancel()
+        assertEquals(Result.CONSUME, state.handle(press, KeyEvent.ACTION_UP, 0, false, confirm))
+    }
+
     @Test fun auxiliaryOkLongClicksOnlyOnceAndDiscardsWrongOrCancelledRelease() {
         val state = FocusedContactPress<Any>()
         val press = ContactPress.Identity(23, 55, 1)

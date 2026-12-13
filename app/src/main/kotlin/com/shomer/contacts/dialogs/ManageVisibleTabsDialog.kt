@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.setupDialogStuff
@@ -31,7 +32,9 @@ class ManageVisibleTabsDialog(val activity: BaseSimpleActivity) {
             .setPositiveButton(org.fossify.commons.R.string.ok) { dialog, which -> dialogConfirmed() }
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
-                activity.setupDialogStuff(view, this)
+                activity.setupDialogStuff(view, this) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
+                }
             }
     }
 

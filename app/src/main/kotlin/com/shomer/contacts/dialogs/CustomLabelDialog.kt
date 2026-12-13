@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.*
@@ -15,6 +16,7 @@ class CustomLabelDialog(val activity: BaseSimpleActivity, val callback: (label: 
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.label) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
                     binding.customLabelEdittext.moveFocusOnUpDown()
                     alertDialog.showKeyboard(binding.customLabelEdittext)
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

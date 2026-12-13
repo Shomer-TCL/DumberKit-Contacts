@@ -7,8 +7,6 @@ import org.fossify.commons.helpers.TAB_CONTACTS
 import org.fossify.commons.helpers.TAB_FAVORITES
 
 internal object ContactPickerPolicy {
-    data class Field(val id: Long, val value: String)
-
     fun tabs(configured: Int) = listOfNotNull(TAB_CONTACTS, TAB_FAVORITES.takeIf { configured and it != 0 })
 
     private val phoneTypes = setOf(Phone.CONTENT_TYPE, Phone.CONTENT_ITEM_TYPE,

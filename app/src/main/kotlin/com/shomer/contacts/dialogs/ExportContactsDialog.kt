@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
@@ -68,6 +69,7 @@ class ExportContactsDialog(
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.export_contacts) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
                     alertDialog.setOnDismissListener { closed = true }
                     binding.exportContactsFilename.moveFocusOnUpDown()
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

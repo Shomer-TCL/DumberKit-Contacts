@@ -52,7 +52,13 @@ internal fun SimpleActivity.showContactSourcePicker(current: EditorAccount, onSe
         val choices = sources.map {
             val label = if (labels[it.publicName] == 1) it.publicName else "${it.publicName} (${it.type})"
             EditorAccount.fromSource(it.name, it.type) to label
-        }.distinctBy { it.first }
+        }.distinctBy { it.first }.toMutableList()
+        // Preserve an existing verified dataset; available new destinations only advertise account name/type.
+        if (current.dataSet != null) {
+            val account = choices.firstOrNull { it.first == current.copy(dataSet = null) }?.second
+                ?: current.name.orEmpty()
+            choices.add(0, current to "$account (${current.dataSet})")
+        }
         val items = choices.mapIndexedTo(ArrayList()) { index, choice -> RadioItem(index, choice.second) }
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread

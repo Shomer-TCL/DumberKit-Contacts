@@ -35,6 +35,8 @@ internal data class ImportStatus(
     val total: Int = 0,
     val checkpoint: ImportCheckpoint = ImportCheckpoint(),
     val target: PinnedLocalAccount? = null,
+    val setParts: Int = 0,
+    val setImport: Boolean = false,
 ) {
     val active get() = phase.active
 
@@ -43,11 +45,14 @@ internal data class ImportStatus(
             R.string.vcard_import_counts, checkpoint.imported, checkpoint.failed, checkpoint.uncertain, checkpoint.duplicates,
         )
         return when (phase) {
-            ImportPhase.PREPARING, ImportPhase.READING -> context.getString(R.string.vcard_import_reading)
+            ImportPhase.PREPARING, ImportPhase.READING -> context.getString(
+                if (setImport) R.string.contacts_set_verifying else R.string.vcard_import_reading
+            )
             ImportPhase.QUEUED -> context.getString(R.string.vcard_import_queued)
             ImportPhase.WRITING -> context.getString(R.string.vcard_import_progress, checkpoint.next, total, counts)
             ImportPhase.DONE -> context.getString(R.string.vcard_import_finished, counts)
-            ImportPhase.INVALID_FILE -> context.getString(R.string.vcard_import_invalid_file)
+            ImportPhase.INVALID_FILE -> if (setImport) context.getString(R.string.contacts_set_invalid, counts)
+                else context.getString(R.string.vcard_import_invalid_file)
             ImportPhase.CANCELED -> context.getString(R.string.contacts_import_preparation_canceled)
             ImportPhase.CANNOT_START -> context.getString(R.string.vcard_import_cannot_start, counts)
         }
@@ -81,13 +86,30 @@ internal class VCardImportJobs(private val app: App) {
 
     fun current(): ImportStatus? = latest
 
-    /** A null ID means there is already an active job. Called after confirmation. */
+    /** A null ID means there is already an active job or no verified local target. */
+    fun start(openInput: (CancellationSignal) -> InputStream?): String? =
+        startPrepared(45, false) { signal, publish ->
+            withStagedVCard(directory, { openInput(signal) }) { publish(it, 0) }
+        }
+
+    fun startSet(selection: ContactSetSelection): String? =
+        startPrepared(120, true) { signal, publish ->
+            val staged = java.nio.file.Files.createTempDirectory(directory.toPath(), "contact-set-prep-").toFile()
+            try {
+                val count = VerifiedContactSet.stage(app, selection, signal, staged)
+                publish(staged, count)
+            } finally {
+                staged.deleteRecursively()
+            }
+        }
+
     @Synchronized
-    fun start(openInput: (CancellationSignal) -> InputStream?): String? {
+    private fun startPrepared(timeoutSeconds: Long, setImport: Boolean,
+        stage: (CancellationSignal, (File, Int) -> Unit) -> Unit): String? {
         if (preparing != null || latest?.active == true) return null
         val target = runCatching { PinnedLocalAccount.device(app) }.getOrNull() ?: return null
         val id = UUID.randomUUID().toString()
-        val state = Preparation(ImportStatus(id, ImportPhase.PREPARING, target = target))
+        val state = Preparation(ImportStatus(id, ImportPhase.PREPARING, target = target, setImport = setImport))
         preparing = state
         latest = state.initial
         display(state.initial)
@@ -99,11 +121,12 @@ internal class VCardImportJobs(private val app: App) {
                         save(state.initial)
                     }
                     if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Import storage unavailable")
-                    withStagedVCard(directory, { openInput(state.signal) }) { temp ->
+                    stage(state.signal) { temp, setParts ->
                         synchronized(this) {
                             if (preparing !== state) throw IOException("Preparation canceled")
-                            if (!temp.renameTo(file(id))) throw IOException("Cannot prepare import")
-                            save(state.initial.copy(phase = ImportPhase.QUEUED))
+                            val destination = if (setParts == 0) file(id) else setDirectory(id)
+                            java.nio.file.Files.move(temp.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                            save(state.initial.copy(phase = ImportPhase.QUEUED, setParts = setParts))
                             preparing = null
                             state.timeout?.cancel(false)
                         }
@@ -111,12 +134,12 @@ internal class VCardImportJobs(private val app: App) {
                     executor.execute { enqueue(id) }
                 } catch (_: Exception) {
                     finishPreparation(state, ImportPhase.INVALID_FILE)
-                    file(id).delete()
+                    discardStage(id)
                 }
             }
             state.timeout = watchdog.schedule({
                 finishPreparation(state, ImportPhase.CANNOT_START, stopIo = true)
-            }, 45, TimeUnit.SECONDS)
+            }, timeoutSeconds, TimeUnit.SECONDS)
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             finishPreparation(state, ImportPhase.CANNOT_START)
         }
@@ -156,8 +179,15 @@ internal class VCardImportJobs(private val app: App) {
                 } else if (saved?.active == true) {
                     enqueue(saved.id)
                 }
-                val keep = latest?.takeIf { it.active }?.let { file(it.id).name }
-                directory.listFiles()?.forEach { if (it.isFile && it.name != keep) it.delete() }
+                val keep = latest?.takeIf { it.active }?.let { if (it.setParts == 0) file(it.id).name else setDirectory(it.id).name }
+                directory.listFiles()?.forEach { candidate ->
+                    val owned = candidate.name.startsWith("contact-import-") ||
+                        candidate.name.startsWith("contact-set-prep-") ||
+                        runCatching { UUID.fromString(candidate.name.substringBeforeLast('.')).toString() ==
+                            candidate.name.substringBeforeLast('.') }.getOrDefault(false) &&
+                        candidate.extension in setOf("vcf", "set")
+                    if (owned && candidate.name != keep) candidate.deleteRecursively()
+                }
             }
         }
     }
@@ -174,7 +204,16 @@ internal class VCardImportJobs(private val app: App) {
         // Leave a failed enqueue durable and queued; the next app launch can enqueue it again.
     }
 
-    fun file(id: String): File = File(directory, "${UUID.fromString(id)}.vcf")
+    private fun file(id: String): File = File(directory, "${UUID.fromString(id)}.vcf")
+    private fun setDirectory(id: String): File = File(directory, "${UUID.fromString(id)}.set")
+
+    fun partFiles(status: ImportStatus): List<File> =
+        if (status.setParts == 0) listOf(file(status.id)) else VerifiedContactSet.stagedParts(setDirectory(status.id), status.setParts)
+
+    fun discardStage(id: String) {
+        file(id).delete()
+        setDirectory(id).deleteRecursively()
+    }
 
     /** Commit before exposing a checkpoint. If disk refuses it, don't write any more contacts. */
     @Synchronized
@@ -185,7 +224,8 @@ internal class VCardImportJobs(private val app: App) {
             .putInt("next", cp.next).putInt("imported", cp.imported).putInt("failed", cp.failed)
             .putInt("uncertain", cp.uncertain).putBoolean("writing", cp.writing).putInt("duplicates", cp.duplicates)
             .putBoolean("target_pinned", value.target != null).putString("target_name", value.target?.name)
-            .putString("target_type", value.target?.type).commit()
+            .putString("target_type", value.target?.type).putInt("set_parts", value.setParts)
+            .putBoolean("set_import", value.setImport).commit()
         if (!persisted) throw IOException("Could not save import checkpoint")
         latest = value
         if (publish) changes.postValue(value)
@@ -206,11 +246,15 @@ internal class VCardImportJobs(private val app: App) {
                 preferences.getInt("uncertain", 0), preferences.getBoolean("writing", false),
                 preferences.getInt("duplicates", 0),
             )
-            require(total <= MAX_VCARD_IMPORT_CONTACTS && checkpoint.isConsistent(total))
+            val setParts = preferences.getInt("set_parts", 0)
+            val setImport = preferences.getBoolean("set_import", false)
+            require(setParts in 0..MAX_CONTACT_SET_PARTS && (setParts == 0 || setImport))
+            require(!setImport || setParts > 0 || phase !in setOf(ImportPhase.QUEUED, ImportPhase.READING, ImportPhase.WRITING, ImportPhase.DONE))
+            require(total <= maxOf(setParts, 1) * MAX_VCARD_IMPORT_CONTACTS && checkpoint.isConsistent(total))
             val target = if (preferences.getBoolean("target_pinned", false))
                 PinnedLocalAccount(preferences.getString("target_name", null), preferences.getString("target_type", null)) else null
             ImportStatus(id, if (phase.active && target == null) ImportPhase.CANNOT_START else phase,
-                total, if (phase.active && target == null) checkpoint.onRestart() else checkpoint, target)
+                total, if (phase.active && target == null) checkpoint.onRestart() else checkpoint, target, setParts, setImport)
         }
         // Stop corrupted jobs. Do not resume from an untrusted index or leave the UI blocked.
         return known.getOrElse { ImportStatus("", ImportPhase.CANNOT_START) }

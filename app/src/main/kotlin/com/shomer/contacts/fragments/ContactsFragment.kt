@@ -43,8 +43,8 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         }
     }
 
-    fun setupContactsAdapter(contacts: List<Contact>) {
-        setupViewVisibility(contacts.isNotEmpty())
+    fun setupContactsAdapter(contacts: List<Contact>, publishRows: Boolean) {
+        if (publishRows) setupViewVisibility(contacts.isNotEmpty())
         val currAdapter = innerBinding.fragmentList.adapter
 
         if (currAdapter == null || forceListRedraw) {
@@ -53,7 +53,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
 
             ContactsAdapter(
                 activity = activity as SimpleActivity,
-                contactItems = contacts.toMutableList(),
+                contactItems = if (publishRows) contacts.toMutableList() else mutableListOf(),
                 refreshListener = activity as RefreshContactsListener,
                 location = location,
                 removeListener = null,
@@ -77,7 +77,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 startNameWithSurname = context.config.startNameWithSurname
                 showPhoneNumbers = context.config.showPhoneNumbers
                 showContactThumbnails = context.config.showContactThumbnails
-                updateItems(contacts)
+                if (publishRows) updateItems(contacts)
             }
         }
     }

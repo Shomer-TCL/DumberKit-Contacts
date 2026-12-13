@@ -25,7 +25,7 @@ import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.Target
-import org.fossify.commons.dialogs.ConfirmationDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
@@ -43,7 +43,9 @@ import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ensureBackgroundThread
 import com.shomer.contacts.helpers.ContactWriteGate
 import com.shomer.contacts.helpers.ContactsChanges
-import com.shomer.contacts.helpers.deleteExactContact
+import com.shomer.contacts.helpers.ContactRevision
+import com.shomer.contacts.helpers.prepareContactDeletion
+import com.shomer.contacts.helpers.deleteConfirmedContact
 import org.fossify.commons.helpers.letterBackgroundColors
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
@@ -135,37 +137,54 @@ abstract class ContactActivity : SimpleActivity() {
             }).into(photoView)
     }
 
-    protected fun confirmContactDeletion(targets: List<Contact>, mayDelete: () -> Boolean = { true }) {
-        if (targets.isEmpty() || deleteGate.active) return
+    private var deletePreviewOpen = false
+
+    internal fun confirmContactDeletion(targets: List<Contact>, editorRevision: ContactRevision? = null,
+        fromEditor: Boolean = false,
+        mayDelete: () -> Boolean = { true }) {
+        if (targets.isEmpty() || deleteGate.active || deletePreviewOpen) return
         val distinctTargets = targets.distinctBy { it.isPrivate() to it.id }
-        val message = getString(org.fossify.commons.R.string.proceed_with_deletion) +
-            if (distinctTargets.size > 1) "\n\n${getString(R.string.delete_from_all_sources)}" else ""
-        ConfirmationDialog(this, message) {
-            if (isFinishing || isDestroyed || !mayDelete()) return@ConfirmationDialog
-            if (distinctTargets.any { !it.isPrivate() } && !hasContactPermissions()) {
-                toast(R.string.contact_write_permission_required)
-                return@ConfirmationDialog
-            }
-            if (!deleteGate.begin()) return@ConfirmationDialog
-            ensureBackgroundThread {
-                val deleted = distinctTargets.map { runCatching { deleteExactContact(it) }.getOrDefault(false) }
-                runOnUiThread {
-                    deleteGate.finish()
-                    if (deleted.any { it }) ContactsChanges.pending = true
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    when {
-                        deleted.all { it } -> {
-                            setResult(RESULT_OK)
-                            finish()
+        if (distinctTargets.any { !it.isPrivate() } && !hasContactPermissions()) {
+            toast(R.string.contact_write_permission_required)
+            return
+        }
+        if (!deleteGate.begin()) return
+        ensureBackgroundThread {
+            val snapshots = distinctTargets.map { runCatching { prepareContactDeletion(it, editorRevision, fromEditor) }.getOrNull() }
+            runOnUiThread {
+                deleteGate.finish()
+                if (isFinishing || isDestroyed || !mayDelete() || !hasWindowFocus()) return@runOnUiThread
+                if (snapshots.any { it == null }) {
+                    toast(R.string.contacts_delete_review_again)
+                    return@runOnUiThread
+                }
+                val message = getString(org.fossify.commons.R.string.proceed_with_deletion) +
+                    if (distinctTargets.size > 1) "\n\n${getString(R.string.delete_from_all_sources)}" else ""
+                deletePreviewOpen = true
+                val dialog = showOwnedDpadConfirmation(this, message) {
+                    if (isFinishing || isDestroyed || !mayDelete() || !deleteGate.begin()) return@showOwnedDpadConfirmation
+                    ensureBackgroundThread {
+                        val deleted = snapshots.filterNotNull().map { runCatching { deleteConfirmedContact(it) }.getOrDefault(false) }
+                        runOnUiThread {
+                            deleteGate.finish()
+                            if (deleted.any { it }) ContactsChanges.pending = true
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            when {
+                                deleted.all { it } -> {
+                                    setResult(RESULT_OK)
+                                    finish()
+                                }
+                                deleted.any { it } -> {
+                                    toast(R.string.contact_delete_partial)
+                                    setResult(RESULT_OK)
+                                    finish()
+                                }
+                                else -> toast(R.string.contacts_delete_review_again)
+                            }
                         }
-                        deleted.any { it } -> {
-                            toast(R.string.contact_delete_partial)
-                            setResult(RESULT_OK)
-                            finish()
-                        }
-                        else -> toast(R.string.contact_delete_failed)
                     }
                 }
+                if (dialog == null) deletePreviewOpen = false else dialog.setOnDismissListener { deletePreviewOpen = false }
             }
         }
     }

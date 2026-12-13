@@ -39,6 +39,7 @@ internal object ExportAccounts {
 }
 
 internal data class BackupPart(val name: String, val file: File)
+internal class ContactSetTooLargeException : IOException("Contacts backup exceeds the complete-set restore limit")
 
 /** Every published file independently fits the standard importer's ordinary vCard limits. */
 internal object ContactBackupParts {
@@ -51,6 +52,7 @@ internal object ContactBackupParts {
         val bytes = ByteArray(8192)
         val hash = java.security.MessageDigest.getInstance("SHA-256")
         while (true) {
+            if (Thread.currentThread().isInterrupted) throw IOException("Backup verification canceled")
             val n = input.read(bytes)
             if (n < 0) break
             check(n > 0)
@@ -67,7 +69,7 @@ internal object ContactBackupParts {
             addProperty("sha256", part.file.inputStream().use(::digest))
         })
         return com.google.gson.JsonObject().apply {
-            addProperty("format", "shomer-contacts-vcard-set-v1")
+            addProperty("format", CONTACT_SET_FORMAT)
             add("parts", records)
         }.toString().toByteArray(Charsets.UTF_8)
     }
@@ -104,11 +106,15 @@ internal object ContactBackupParts {
         var out: java.io.OutputStream? = null
         var bytes = 0
         var count = 0
+        var totalBytes = 0L
         try {
             for (card in cards) {
                 if (Thread.currentThread().isInterrupted) throw IOException("Backup canceled")
                 if (card.isEmpty() || card.size > maxBytes) throw IOException("A single contact exceeds the import limit")
+                if (card.size > MAX_CONTACT_SET_BYTES - totalBytes) throw ContactSetTooLargeException()
+                totalBytes += card.size
                 if (out == null || count >= maxCards || card.size > maxBytes - bytes) {
+                    if (files.size == MAX_CONTACT_SET_PARTS) throw ContactSetTooLargeException()
                     out?.close()
                     out = null
                     val file = File.createTempFile("contacts-backup-", ".vcf", cache)
@@ -131,8 +137,14 @@ internal object ContactBackupParts {
         }
     }
 
-    fun writeLocal(folder: File, parts: List<BackupPart>, stillAllowed: () -> Boolean = { true }): Int {
+    private fun requireImportableSet(parts: List<BackupPart>) {
         require(parts.isNotEmpty())
+        if (parts.size > MAX_CONTACT_SET_PARTS || parts.sumOf { it.file.length() } > MAX_CONTACT_SET_BYTES)
+            throw ContactSetTooLargeException()
+    }
+
+    fun writeLocal(folder: File, parts: List<BackupPart>, stillAllowed: () -> Boolean = { true }): Int {
+        requireImportableSet(parts)
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot open backup folder")
         val created = ArrayList<File>()
         fun publish(name: String, input: () -> java.io.InputStream, length: Long): File {
@@ -168,7 +180,7 @@ internal object ContactBackupParts {
 
     /** Verify every SAF part before adding the manifest. Interrupted sets without a manifest are not complete. */
     fun writeTree(context: Context, parent: Uri, parts: List<BackupPart>, stillAllowed: () -> Boolean = { true }): Int {
-        require(parts.isNotEmpty())
+        requireImportableSet(parts)
         val resolver = context.contentResolver
         val owned = ArrayList<Uri>()
         fun publish(name: String, mime: String, input: () -> java.io.InputStream, length: Long): Uri {

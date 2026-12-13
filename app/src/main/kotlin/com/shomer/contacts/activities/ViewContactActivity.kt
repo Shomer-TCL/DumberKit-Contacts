@@ -22,7 +22,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.FitCenter
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.bumptech.glide.request.RequestOptions
-import org.fossify.commons.dialogs.CallConfirmationDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
 import org.fossify.commons.dialogs.SelectAlarmSoundDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
@@ -641,8 +641,9 @@ open class ViewContactActivity : ContactActivity() {
 
                     root.setOnClickListener {
                         if (config.showCallConfirmation) {
-                            CallConfirmationDialog(this@ViewContactActivity, phoneNumber.value) {
-                                startCallIntent(phoneNumber.value)
+                            val target = contact
+                            showOwnedDpadConfirmation(this@ViewContactActivity, getString(R.string.contacts_open_dial_preview, phoneNumber.value)) {
+                                if (contact === target && root.isAttachedToWindow) startCallIntent(phoneNumber.value)
                             }
                         } else {
                             startCallIntent(phoneNumber.value)

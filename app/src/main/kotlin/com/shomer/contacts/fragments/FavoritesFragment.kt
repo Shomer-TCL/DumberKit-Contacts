@@ -58,9 +58,9 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         }
     }
 
-    fun setupContactsFavoritesAdapter(contacts: List<Contact>) {
+    fun setupContactsFavoritesAdapter(contacts: List<Contact>, publishRows: Boolean) {
         favouriteContacts = contacts
-        setupViewVisibility(favouriteContacts.isNotEmpty())
+        if (publishRows) setupViewVisibility(favouriteContacts.isNotEmpty())
         val currAdapter = getRecyclerAdapter()
 
         val viewType = context.config.viewType
@@ -73,7 +73,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
 
             ContactsAdapter(
                 activity = activity as SimpleActivity,
-                contactItems = favouriteContacts.toMutableList(),
+                contactItems = if (publishRows) favouriteContacts.toMutableList() else mutableListOf(),
                 refreshListener = activity as RefreshContactsListener,
                 location = location,
                 viewType = viewType,
@@ -107,13 +107,13 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 showPhoneNumbers = context.config.showPhoneNumbers
                 showContactThumbnails = context.config.showContactThumbnails
                 this.viewType = viewType
-                updateItems(favouriteContacts)
+                if (publishRows) updateItems(favouriteContacts)
             }
         }
     }
 
     fun updateFavouritesAdapter() {
-        setupContactsFavoritesAdapter(favouriteContacts)
+        setupContacts(favouriteContacts)
     }
 
     private fun setFavoritesViewType(viewType: Int) {

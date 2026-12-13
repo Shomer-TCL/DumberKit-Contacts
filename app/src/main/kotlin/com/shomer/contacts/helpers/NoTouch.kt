@@ -114,7 +114,7 @@ private fun coverOtherWindows() {
  * Dialog buttons keep their own style (dpad_dialog_buttons.xml), only the focused one gets the text color: its label
  * in the primary color was hard to read on the tinted background.
  */
-private fun colorFocusedDialogButtons(view: View) {
+internal fun colorFocusedDialogButtons(view: View) {
     if (view is Button && view !is CompoundButton && view.getTag(R.id.dpad_focus_prepared) == null) {
         view.setTag(R.id.dpad_focus_prepared, true)
         view.setTextColor(

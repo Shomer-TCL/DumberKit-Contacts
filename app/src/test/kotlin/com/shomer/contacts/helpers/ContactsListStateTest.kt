@@ -24,6 +24,37 @@ class ContactsListStateTest {
         assertNull(state.query)
     }
 
+    @Test fun sameNormalizedQueryDoesNotStartDuplicateWorker() {
+        val state = ContactsListState()
+        assertTrue(state.search("  Ana  Maria "))
+        assertFalse(state.search("Ana Maria"))
+        assertTrue(state.search("Ana"))
+        state.closeSearch()
+        assertTrue(state.search("Ana"))
+    }
+
+    @Test fun focusIntentSurvivesSameQueryRefreshAndRunsOnlyOnce() {
+        val pending = PendingSearchFocus()
+        var run = 0
+        pending.request("Sam") { run++ }
+        pending.keepOnly("Sam")
+        pending.keepOnly("Sam")
+        assertNull(pending.take("old"))
+        pending.take("Sam")?.invoke()
+        assertNull(pending.take("Sam"))
+        assertEquals(1, run)
+    }
+
+    @Test fun staleFocusIsNotRestoredByReturningToAnOldQuery() {
+        val pending = PendingSearchFocus()
+        pending.request("Sam") { fail("stale focus request") }
+        pending.keepOnly("new")
+        assertNull(pending.take("Sam"))
+        pending.request("new") { fail("closed search focus request") }
+        pending.keepOnly(null)
+        assertNull(pending.take("new"))
+    }
+
     @Test fun formattedAndLongPhoneSearchDoesNotRequireAnInteger() {
         assertEquals("+1 (718) 555-1212", ContactsListState.phoneQuery("+1 (718) 555-1212"))
         assertEquals("12345678901234567890123", ContactsListState.phoneQuery("12345678901234567890123"))

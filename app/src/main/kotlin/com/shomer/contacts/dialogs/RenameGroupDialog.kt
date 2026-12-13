@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import android.content.ContentUris
 import android.content.ContentValues
 import android.provider.ContactsContract
@@ -23,6 +24,7 @@ class RenameGroupDialog(val activity: BaseSimpleActivity, val group: Group, val 
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.rename) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity, cancelOnSoftBack = { alertDialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled })
                     binding.renameGroupTitle.moveFocusOnUpDown()
                     alertDialog.showKeyboard(binding.renameGroupTitle)
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

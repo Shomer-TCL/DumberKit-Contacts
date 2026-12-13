@@ -28,6 +28,20 @@ import com.shomer.contacts.helpers.PendingExportSources
 import com.shomer.contacts.helpers.VcfExporter
 import com.shomer.contacts.helpers.VCardImportJobs
 import com.shomer.contacts.dialogs.showVCardImportStatus
+import com.shomer.contacts.dialogs.ImportContactsDialog
+import com.shomer.contacts.helpers.ContactSetSelection
+import com.shomer.contacts.helpers.ContactSetTooLargeException
+import com.shomer.contacts.helpers.VerifiedContactSet
+import com.shomer.contacts.helpers.ProviderLoadDeadline
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import java.lang.ref.WeakReference
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.shomer.contacts.helpers.ContactBackupParts
@@ -42,6 +56,8 @@ class SettingsActivity : SimpleActivity() {
         const val SHOW_VCARD_IMPORT = "show_vcard_import"
         private const val PICK_IMPORT_SOURCE_INTENT = 1
         private const val PICK_EXPORT_FILE_INTENT = 2
+        private const val PICK_IMPORT_SET_FOLDER = 3
+        private val manifestDiscovery = ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue())
         private const val PENDING_EXPORT_SOURCES = "approved_export_sources_v2"
         private const val PENDING_EXPORT_NAME = "approved_export_name_v2"
     }
@@ -50,6 +66,8 @@ class SettingsActivity : SimpleActivity() {
 
     private val pendingExportSources = PendingExportSources()
     private var pendingExportName: String? = null
+    private val manifestDeadline = ProviderLoadDeadline()
+    private var manifestRequest: Future<*>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,7 +81,7 @@ class SettingsActivity : SimpleActivity() {
         val imports = VCardImportJobs.get(this)
         binding.contactsImport.setSingleLine(false)
         imports.updates.observe(this) { status ->
-            val label = getString(R.string.import_contacts_from_vcf)
+            val label = getString(R.string.contacts_import_choose_type)
             binding.contactsImport.text = if (status == null) label else "$label\n${status.describe(this)}"
         }
         if (savedInstanceState == null && intent.getBooleanExtra(SHOW_VCARD_IMPORT, false) && imports.current() != null) {
@@ -413,6 +431,76 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun tryImportContacts() {
+        val choices = arrayListOf(
+            RadioItem(0, getString(R.string.contacts_import_single_vcard)),
+            RadioItem(1, getString(R.string.contacts_import_backup_set)),
+        )
+        DpadRadioGroupDialog(this, choices, titleId = R.string.contacts_import_choose_type) { choice ->
+            if (choice == 0) pickSingleVCard() else pickBackupFolder()
+        }
+    }
+
+    private fun pickBackupFolder() {
+        cancelManifestDiscovery()
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                PICK_IMPORT_SET_FOLDER)
+        } catch (_: ActivityNotFoundException) {
+            toast(org.fossify.commons.R.string.system_service_disabled, Toast.LENGTH_LONG)
+        }
+    }
+
+    private fun findBackupSets(tree: Uri) {
+        cancelManifestDiscovery()
+        val owner = WeakReference(this)
+        val app = applicationContext
+        val signal = CancellationSignal()
+        val handler = Handler(Looper.getMainLooper())
+        val request = manifestDeadline.begin {
+            manifestRequest?.cancel(true)
+            manifestRequest = null
+            toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
+        }
+        try {
+            manifestRequest = manifestDiscovery.submit {
+                val result = runCatching { VerifiedContactSet.manifestNames(app, tree, signal) }
+                handler.post { owner.get()?.finishBackupDiscovery(request, tree, result) }
+            }
+        } catch (_: RejectedExecutionException) {
+            finishBackupDiscovery(request, tree, Result.failure(IllegalStateException("Backup folder is busy")))
+        }
+    }
+
+    private fun finishBackupDiscovery(request: Long, tree: Uri, result: Result<List<String>>) {
+        if (!manifestDeadline.finish(request) || isFinishing || isDestroyed) return
+        manifestRequest = null
+        val names = result.getOrNull()
+        when {
+            names == null || names.size > 64 -> toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
+            names.isEmpty() -> toast(R.string.contacts_set_no_manifest, Toast.LENGTH_LONG)
+            names.size == 1 -> ImportContactsDialog(this, ContactSetSelection(tree, names.single())) {}
+            else -> {
+                val choices = names.mapIndexed { index, label -> RadioItem(index, label) }
+                DpadRadioGroupDialog(this, ArrayList(choices), titleId = R.string.contacts_set_choose_manifest) { selected ->
+                    val name = (selected as? Int)?.let(names::getOrNull) ?: return@DpadRadioGroupDialog
+                    ImportContactsDialog(this, ContactSetSelection(tree, name)) {}
+                }
+            }
+        }
+    }
+
+    private fun cancelManifestDiscovery() {
+        manifestDeadline.cancel()
+        manifestRequest?.cancel(true)
+        manifestRequest = null
+    }
+
+    override fun onStop() {
+        cancelManifestDiscovery()
+        super.onStop()
+    }
+
+    private fun pickSingleVCard() {
         if (isQPlus()) {
             Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -492,7 +580,10 @@ class SettingsActivity : SimpleActivity() {
                     outcome.onSuccess { count ->
                         if (count == 0) toast(org.fossify.commons.R.string.no_entries_for_exporting)
                         else toast(getString(R.string.contacts_backup_parts_saved, count))
-                    }.onFailure { toast(org.fossify.commons.R.string.exporting_failed) }
+                    }.onFailure { error ->
+                        toast(if (error is ContactSetTooLargeException) R.string.contacts_set_export_too_large
+                            else org.fossify.commons.R.string.exporting_failed, Toast.LENGTH_LONG)
+                    }
                 }
             }
         }
@@ -508,6 +599,8 @@ class SettingsActivity : SimpleActivity() {
         super.onActivityResult(requestCode, resultCode, resultData)
         if (requestCode == PICK_IMPORT_SOURCE_INTENT && resultCode == Activity.RESULT_OK) {
             resultData?.data?.let { tryImportContactsFromFile(it) {} }
+        } else if (requestCode == PICK_IMPORT_SET_FOLDER && resultCode == Activity.RESULT_OK) {
+            resultData?.data?.let(::findBackupSets)
         } else if (requestCode == PICK_EXPORT_FILE_INTENT) {
             val sources = pendingExportSources.take()
             val name = pendingExportName.also { pendingExportName = null }

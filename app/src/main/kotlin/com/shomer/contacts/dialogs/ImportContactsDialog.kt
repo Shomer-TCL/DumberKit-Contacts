@@ -14,34 +14,56 @@ import androidx.lifecycle.Observer
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.activities.SimpleActivity
+import com.shomer.contacts.helpers.ContactSetSelection
 import com.shomer.contacts.helpers.ImportStatus
 import com.shomer.contacts.helpers.VCardImportJobs
-import org.fossify.commons.dialogs.ConfirmationDialog
+import org.fossify.commons.extensions.toast
 import java.io.InputStream
 
-/** No source data is read until the user confirms. */
-class ImportContactsDialog(
-    private val activity: SimpleActivity,
-    openInput: (CancellationSignal) -> InputStream?,
-    private val callback: (refreshView: Boolean) -> Unit,
+/** No vCard data is read until the user confirms. */
+internal class ImportContactsDialog private constructor(
+    activity: SimpleActivity,
+    message: Int,
+    callback: (refreshView: Boolean) -> Unit,
+    start: (VCardImportJobs) -> String?,
 ) {
+    constructor(activity: SimpleActivity, openInput: (CancellationSignal) -> InputStream?, callback: (Boolean) -> Unit) :
+        this(activity, R.string.vcard_import_confirm, callback, { it.start(openInput) })
+
+    constructor(activity: SimpleActivity, selection: ContactSetSelection, callback: (Boolean) -> Unit) :
+        this(activity, R.string.contacts_set_confirm, callback, { it.startSet(selection) })
+
     init {
-        ConfirmationDialog(activity, activity.getString(R.string.vcard_import_confirm)) {
-            val jobs = VCardImportJobs.get(activity)
-            val id = jobs.start(openInput)
-            if (id != null) {
-                val observer = object : Observer<ImportStatus?> {
-                    override fun onChanged(value: ImportStatus?) {
-                        if (value?.id != id || value.active) return
-                        jobs.updates.removeObserver(this)
-                        callback(value.checkpoint.imported > 0 || value.checkpoint.uncertain > 0)
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle(R.string.vcard_import_title)
+            .setMessage(message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val jobs = VCardImportJobs.get(activity)
+                val id = start(jobs)
+                if (id == null && jobs.current()?.active != true) {
+                    activity.toast(R.string.contacts_import_no_local_target)
+                    callback(false)
+                } else {
+                    if (id != null) {
+                        val observer = object : Observer<ImportStatus?> {
+                            override fun onChanged(value: ImportStatus?) {
+                                if (value?.id != id || value.active) return
+                                jobs.updates.removeObserver(this)
+                                callback(value.checkpoint.imported > 0 || value.checkpoint.uncertain > 0)
+                            }
+                        }
+                        jobs.updates.observe(activity, observer)
                     }
+                    showVCardImportStatus(activity, id)
+                    if (id != null) maybeAskForImportNotifications(activity)
                 }
-                jobs.updates.observe(activity, observer)
             }
-            showVCardImportStatus(activity, id)
-            if (id != null) maybeAskForImportNotifications(activity)
-        }
+            .create()
+        dialog.show()
+        installOwnedDpadDialog(dialog, activity)
+        // First focus Cancel when no button has been focused yet.
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.requestFocus()
     }
 }
 

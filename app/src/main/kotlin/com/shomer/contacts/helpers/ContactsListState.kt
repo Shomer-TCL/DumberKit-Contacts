@@ -12,14 +12,34 @@ internal class ContactsListState {
         return true
     }
 
-    fun search(text: String) { query = text.trim().replace(Regex("\\s+"), " ") }
+    fun search(text: String): Boolean {
+        val next = text.trim().replace(whitespace, " ")
+        if (next == query) return false
+        query = next
+        return true
+    }
     fun closeSearch() { query = null }
 
     companion object {
+        private val whitespace = Regex("\\s+")
+
         fun phoneQuery(text: String): String? =
             text.takeIf { query -> query.any { it in '0'..'9' } && query.all { it in "0123456789+(). -" } }
     }
 
     fun beginGroups() = ++groupGeneration
     fun isCurrentGroups(request: Long) = request == groupGeneration
+}
+
+// The result worker may restart for a fresher snapshot of the same query. A keypad
+// focus request belongs to that query, not to the particular background worker.
+internal class PendingSearchFocus {
+    private var pending: Pair<String, () -> Unit>? = null
+
+    fun request(query: String, activate: () -> Unit) { pending = query to activate }
+    fun keepOnly(query: String?) {
+        if (pending?.first != query) pending = null
+    }
+    fun take(query: String): (() -> Unit)? = pending?.takeIf { it.first == query }
+        ?.second?.also { pending = null }
 }

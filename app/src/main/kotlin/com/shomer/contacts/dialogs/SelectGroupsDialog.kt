@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ContactsHelper
@@ -38,6 +39,7 @@ class SelectGroupsDialog(val activity: SimpleActivity, val selectedGroups: Array
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
                     dialog = alertDialog
                 }
             }

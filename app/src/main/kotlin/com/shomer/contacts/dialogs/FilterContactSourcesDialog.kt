@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getVisibleContactSources
@@ -63,6 +64,7 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
                     .setNegativeButton(org.fossify.commons.R.string.cancel, null)
                     .apply {
                         activity.setupDialogStuff(binding.root, this) { alertDialog ->
+                            installOwnedDpadDialog(alertDialog, activity)
                             dialog = alertDialog
                         }
                     }

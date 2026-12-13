@@ -8,7 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
-import org.fossify.commons.dialogs.ConfirmationDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.getTextSize
 import org.fossify.commons.extensions.groupsDB
@@ -156,8 +156,8 @@ class GroupsAdapter(
 
     private fun confirmDeleteGroups(question: String, selected: List<Group>) {
         val batch = ContactChangeBatch(selected.map { it.copy() })
-        ConfirmationDialog(activity, question) {
-            if (!batch.begin()) return@ConfirmationDialog
+        showOwnedDpadConfirmation(activity, question) {
+            if (!batch.begin()) return@showOwnedDpadConfirmation
             ensureBackgroundThread {
                 val result = batch.apply { group ->
                     val id = group.id ?: return@apply false

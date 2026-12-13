@@ -27,7 +27,7 @@ import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.signature.ObjectKey
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
-import org.fossify.commons.dialogs.ConfirmationDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
@@ -66,6 +66,7 @@ class ContactsAdapter(
     private val profileIconClick: ((Any) -> Unit)? = null
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
+    private val contactRecycler = recyclerView
     private val NEW_GROUP_ID = -1
     private val contactKeys = ContactSelectionKeys()
 
@@ -267,27 +268,50 @@ class ContactsAdapter(
 
     private fun askConfirmDelete() = confirmDeleteContacts(getSelectedItems())
 
+    private var deleteReviewPending = false
+
     private fun confirmDeleteContacts(selected: List<Contact>) {
-        // Snapshot the exact rows before opening the dialog; neither a refresh nor another selection may change them.
-        val batch = ContactChangeBatch(selected.distinctBy { it.id to it.isPrivate() })
-        if (batch.size == 0) return
-        val names = if (batch.size == 1) {
-            selected.first().getNameToDisplay()
-        } else {
-            resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, batch.size, batch.size)
-        }
+        val contacts = selected.distinctBy { it.id to it.isPrivate() }
+        if (contacts.isEmpty() || deleteReviewPending) return
+        val names = if (contacts.size == 1) contacts.first().getNameToDisplay()
+            else resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, contacts.size, contacts.size)
         val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), names)
-        ConfirmationDialog(activity, question) {
-            if (activity.isFinishing || activity.isDestroyed || !batch.begin()) return@ConfirmationDialog
-            ensureBackgroundThread {
-                val result = batch.apply { activity.deleteExactContact(it) }
-                activity.runOnUiThread {
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (result.failed > 0) activity.toast(
-                        if (result.saved == 0) R.string.contact_delete_failed else R.string.contacts_batch_partial
-                    )
-                    finishActMode()
+        deleteReviewPending = true
+        ensureBackgroundThread {
+            val verified = contacts.map { runCatching { activity.prepareContactDeletion(it) }.getOrNull() }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus() || !contactRecycler.isAttachedToWindow ||
+                    contactRecycler.adapter !== this) {
+                    deleteReviewPending = false
+                    return@runOnUiThread
+                }
+                if (verified.any { it == null }) {
+                    deleteReviewPending = false
+                    activity.toast(R.string.contacts_delete_review_again)
                     refreshListener?.refreshContacts(ALL_TABS_MASK)
+                    return@runOnUiThread
+                }
+                val batch = ContactChangeBatch(verified.filterNotNull())
+                var writing = false
+                val dialog = showOwnedDpadConfirmation(activity, question) {
+                    if (activity.isFinishing || activity.isDestroyed || !contactRecycler.isAttachedToWindow ||
+                        contactRecycler.adapter !== this || !batch.begin()) return@showOwnedDpadConfirmation
+                    writing = true
+                    ensureBackgroundThread {
+                        val result = batch.apply { activity.deleteConfirmedContact(it) }
+                        activity.runOnUiThread {
+                            deleteReviewPending = false
+                            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                            if (result.failed > 0) activity.toast(
+                                if (result.saved == 0) R.string.contacts_delete_review_again else R.string.contacts_batch_partial
+                            )
+                            finishActMode()
+                            refreshListener?.refreshContacts(ALL_TABS_MASK)
+                        }
+                    }
+                }
+                if (dialog == null) deleteReviewPending = false else dialog.setOnDismissListener {
+                    if (!writing) deleteReviewPending = false
                 }
             }
         }

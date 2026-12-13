@@ -3,7 +3,6 @@ package com.shomer.contacts.activities
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.ContentUris
 import androidx.appcompat.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +22,7 @@ import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityInsertEditContactBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.extensions.config
@@ -32,6 +32,7 @@ import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.ContactPickerPolicy
+import com.shomer.contacts.helpers.LiveContactPicker
 import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.interfaces.RefreshContactsListener
@@ -54,7 +55,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private val refreshQueue = RefreshQueue()
     private val providerLoad = ProviderLoadDeadline()
     private var isResolvingSelection = false
-    private var pickerGeneration = 0L
+    private val selectionDeadline = ProviderLoadDeadline()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,6 +106,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onDestroy() {
         providerLoad.cancel()
+        selectionDeadline.cancel()
         super.onDestroy()
     }
 
@@ -364,90 +366,75 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    private fun resolvePickedContact(contact: Contact) {
-        if (isResolvingSelection || contact.isPrivate()) return
-        val mime = specialMimeType
-        if (mime == null) {
-            isResolvingSelection = true
-            val request = ++pickerGeneration
-            val publicUri = getContactPublicUri(contact)
-            ensureBackgroundThread {
-                val live = runCatching {
-                    com.shomer.contacts.helpers.AtomicContactWrites(this).revision(contact.id)
-                        ?.takeIf { it.aggregate == contact.contactId.toLong() }
-                }.getOrNull()
-                runOnUiThread {
-                    if (pickerGeneration != request || isDestroyed || isFinishing) return@runOnUiThread
-                    isResolvingSelection = false
-                    if (live != null && hasPermission(PERMISSION_READ_CONTACTS)) returnPickedUri(publicUri)
-                    else toast(R.string.picker_contact_unavailable)
-                }
-            }
-            return
-        }
-
+    private fun beginSelection(): Long {
         isResolvingSelection = true
-        val request = ++pickerGeneration
+        return selectionDeadline.begin {
+            isResolvingSelection = false
+            if (!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+        }
+    }
+
+    private fun resolvePickedContact(contact: Contact) {
+        if (isResolvingSelection || contact.isPrivate() || contact.id <= 0 || contact.contactId <= 0) return
+        val mime = specialMimeType
+        val picker = LiveContactPicker(this)
+        val request = beginSelection()
         ensureBackgroundThread {
-            val rows = runCatching {
-                val projection = arrayOf(ContactsContract.Data._ID, ContactsContract.Data.DATA1)
-                val selection = "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?"
-                val args = arrayOf(contact.id.toString(), mime)
-                contentResolver.query(ContactsContract.Data.CONTENT_URI, projection, selection, args, "${ContactsContract.Data.IS_SUPER_PRIMARY} DESC, ${ContactsContract.Data.IS_PRIMARY} DESC, ${ContactsContract.Data._ID}")?.use { cursor ->
-                    buildList {
-                        while (cursor.moveToNext()) {
-                            val value = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                            add(ContactPickerPolicy.Field(cursor.getLong(0), value))
-                        }
-                    }
-                }.orEmpty()
+            val selection = runCatching {
+                if (mime == null) {
+                    picker.contactUri(contact.id, contact.contactId.toLong())
+                } else null
+            }.getOrNull()
+            val rows = if (mime == null) emptyList() else runCatching {
+                picker.fields(contact.id, contact.contactId.toLong(), mime)
             }.getOrDefault(emptyList())
             runOnUiThread {
-                if (isDestroyed || isFinishing || pickerGeneration != request) return@runOnUiThread
-                when (rows.size) {
-                    0 -> {
-                        isResolvingSelection = false
-                        toast(R.string.picker_contact_unavailable)
-                    }
-                    1 -> returnPickedField(rows.single(), contact.id, mime)
+                if (!selectionDeadline.finish(request) || isDestroyed || isFinishing) return@runOnUiThread
+                if (mime == null) {
+                    returnPickedUri(selection)
+                } else when (rows.size) {
+                    0 -> returnPickedUri(null)
+                    1 -> returnPickedField(rows.single(), contact.id, contact.contactId.toLong(), mime)
                     else -> {
                         var chosen = false
-                        AlertDialog.Builder(this)
+                        val dialog = AlertDialog.Builder(this)
                             .setTitle(R.string.select_contact_detail)
                             .setItems(rows.map { it.value }.toTypedArray()) { _, index ->
                                 chosen = true
-                                returnPickedField(rows[index], contact.id, mime)
+                                returnPickedField(rows[index], contact.id, contact.contactId.toLong(), mime)
                             }
                             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
-                            .show().setOnDismissListener { if (!chosen) isResolvingSelection = false }
+                            .create()
+                        dialog.setOnDismissListener { if (!chosen) isResolvingSelection = false }
+                        dialog.show()
+                        installOwnedDpadDialog(dialog, this)
                     }
                 }
             }
         }
     }
 
-    private fun returnPickedField(field: ContactPickerPolicy.Field, rawId: Int, mime: String) {
-        isResolvingSelection = true
-        val request = ++pickerGeneration
-        val uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, field.id)
+    private fun returnPickedField(field: LiveContactPicker.Field, rawId: Int, aggregateId: Long, mime: String) {
+        val request = beginSelection()
         ensureBackgroundThread {
-            val same = runCatching {
-                contentResolver.query(uri, arrayOf(ContactsContract.Data.RAW_CONTACT_ID,
-                    ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1), null, null, null)?.use { row ->
-                    row.moveToFirst() && row.getInt(0) == rawId && row.getString(1) == mime && row.getString(2) == field.value
-                } == true
-            }.getOrDefault(false)
+            val uri = runCatching {
+                LiveContactPicker(this).fieldUri(field, rawId, aggregateId, mime)
+            }.getOrNull()
             runOnUiThread {
-                if (pickerGeneration != request || isDestroyed || isFinishing) return@runOnUiThread
-                isResolvingSelection = false
-                if (same && hasPermission(PERMISSION_READ_CONTACTS)) returnPickedUri(uri)
-                else toast(R.string.picker_contact_unavailable)
+                if (!selectionDeadline.finish(request) || isDestroyed || isFinishing) return@runOnUiThread
+                returnPickedUri(uri)
             }
         }
     }
 
-    private fun returnPickedUri(uri: Uri) {
-        setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    private fun returnPickedUri(uri: Uri?) {
+        isResolvingSelection = false
+        val result = uri?.let { LiveContactPicker.readResult(it, specialMimeType) }
+        if (result == null || !hasPermission(PERMISSION_READ_CONTACTS)) {
+            toast(R.string.picker_contact_unavailable)
+            return
+        }
+        setResult(RESULT_OK, result)
         finish()
     }
 

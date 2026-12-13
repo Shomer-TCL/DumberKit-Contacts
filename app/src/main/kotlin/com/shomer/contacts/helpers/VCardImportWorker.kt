@@ -15,7 +15,6 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.shomer.contacts.R
 import com.shomer.contacts.activities.SettingsActivity
-import org.fossify.commons.helpers.ContactsHelper
 import java.io.IOException
 
 /** Android can run this after leaving the screen or restarting the app process. */
@@ -26,7 +25,6 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
     override fun doWork(): Result {
         val id = inputData.getString(VCardImportJobs.KEY_JOB) ?: return Result.failure()
         var status = jobs.current()?.takeIf { it.id == id && it.active } ?: return Result.success()
-        val file = jobs.file(id)
         try {
             status = status.copy(phase = ImportPhase.READING, checkpoint = status.checkpoint.onRestart())
             jobs.save(status)
@@ -38,43 +36,73 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
             } else {
                 ForegroundInfo(NOTIFICATION_ID, notification(status))
             }
-            setForegroundAsync(foreground).get()
+            try {
+                setForegroundAsync(foreground).get()
+            } catch (_: java.util.concurrent.ExecutionException) {
+                // Some OS versions temporarily refuse foreground work in the background.
+                // Retain the private stage and exact checkpoint for bounded retry.
+                if (isStopped || runAttemptCount < 3) return Result.retry()
+                return finish(status.copy(phase = ImportPhase.CANNOT_START))
+            }
             if (isStopped) return Result.retry()
 
             val importer = VcfImporter(applicationContext)
-            val contacts = try { importer.read(file) } catch (_: Exception) {
+            val files: List<java.io.File>
+            val partCounts: List<Int>
+            try {
+                files = jobs.partFiles(status)
+                // Verify and parse every part before the first provider write.
+                // Only one part is held in memory at a time.
+                partCounts = files.map {
+                    if (isStopped) return Result.retry()
+                    visitStagedVCards(it) { _, _ -> if (isStopped) return Result.retry() }
+                        .also { count -> require(count in 1..MAX_VCARD_IMPORT_CONTACTS) }
+                }
+            } catch (_: Exception) {
+                if (isStopped || Thread.currentThread().isInterrupted) return Result.retry()
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
-            if (contacts.isEmpty() || contacts.size > MAX_VCARD_IMPORT_CONTACTS ||
-                (status.total != 0 && status.total != contacts.size) || !status.checkpoint.isConsistent(contacts.size)
-            ) {
+            val total = partCounts.sum()
+            if ((status.total != 0 && status.total != total) || !status.checkpoint.isConsistent(total)) {
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
             val target = status.target?.takeIf { it == PinnedLocalAccount.device(applicationContext) }
                 ?: return finish(status.copy(phase = ImportPhase.CANNOT_START))
-            status = status.copy(phase = ImportPhase.WRITING, total = contacts.size)
+            status = status.copy(phase = ImportPhase.WRITING, total = total)
             jobs.save(status)
             var lastUpdate = 0L
-            for (index in status.checkpoint.next until contacts.size) {
+            var offset = 0
+            for ((partIndex, file) in files.withIndex()) {
                 if (isStopped) return Result.retry()
-                if (PinnedLocalAccount.device(applicationContext) != target)
-                    return finish(status.copy(phase = ImportPhase.CANNOT_START))
-                status = status.copy(checkpoint = status.checkpoint.begin())
-                jobs.save(status, publish = false)
-                val outcome = try {
-                    importer.insert(contacts[index], target)
-                } catch (_: Exception) {
-                    ImportOutcome.UNCERTAIN
+                val count = partCounts[partIndex]
+                val end = offset + count
+                if (status.checkpoint.next < end) {
+                    val visited = visitStagedVCards(file) { index, card ->
+                        if (isStopped) return Result.retry()
+                        if (index >= count) return finish(status.copy(phase = ImportPhase.INVALID_FILE))
+                        if (offset + index < status.checkpoint.next) return@visitStagedVCards
+                        if (PinnedLocalAccount.device(applicationContext) != target)
+                            return finish(status.copy(phase = ImportPhase.CANNOT_START))
+                        status = status.copy(checkpoint = status.checkpoint.begin())
+                        jobs.save(status, publish = false)
+                        val outcome = try {
+                            importer.insert(card, target)
+                        } catch (_: Exception) {
+                            ImportOutcome.UNCERTAIN
+                        }
+                        status = status.copy(checkpoint = status.checkpoint.finish(outcome))
+                        jobs.save(status, publish = false)
+                        if (outcome == ImportOutcome.IMPORTED) ContactsChanges.pending = true
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastUpdate >= 350L || status.checkpoint.next == end) {
+                            lastUpdate = now
+                            jobs.display(status)
+                            runCatching { notifications.notify(NOTIFICATION_ID, notification(status)) }
+                        }
+                    }
+                    if (visited != count) return finish(status.copy(phase = ImportPhase.INVALID_FILE))
                 }
-                status = status.copy(checkpoint = status.checkpoint.finish(outcome))
-                jobs.save(status, publish = false)
-                if (outcome == ImportOutcome.IMPORTED) ContactsChanges.pending = true
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastUpdate >= 350L || status.checkpoint.next == contacts.size) {
-                    lastUpdate = now
-                    jobs.display(status)
-                    runCatching { notifications.notify(NOTIFICATION_ID, notification(status)) }
-                }
+                offset = end
             }
             return finish(status.copy(phase = ImportPhase.DONE))
         } catch (_: IOException) {
@@ -93,7 +121,7 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
 
     private fun finish(status: ImportStatus): Result {
         jobs.save(status)
-        jobs.file(status.id).delete()
+        jobs.discardStage(status.id)
         runCatching { notifications.notify(RESULT_ID, notification(status)) }
         return if (status.phase == ImportPhase.DONE && status.checkpoint.imported + status.checkpoint.duplicates > 0) Result.success() else Result.failure()
     }
