@@ -148,6 +148,11 @@ import com.shomer.contacts.dialogs.SelectGroupsDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.getCachePhotoUri
 import com.shomer.contacts.extensions.showContactSourcePicker
+import com.shomer.contacts.helpers.AtomicContactWrites
+import com.shomer.contacts.helpers.ContactRevision
+import com.shomer.contacts.helpers.EditorAccount
+import org.fossify.commons.databases.ContactsDatabase
+import java.util.concurrent.Callable
 import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
 import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
@@ -245,21 +250,11 @@ open class EditContactActivity : ContactActivity() {
         }
     }
 
-    private data class RawRevision(val version: Long, val aggregate: Long, val name: String?,
-        val type: String?, val dataSet: String?)
-    private var originalRevision: RawRevision? = null
+    private var originalRevision: ContactRevision? = null
+    private var editorAccount: EditorAccount = EditorAccount.PRIVATE
+    private fun rawRevision(id: Int) = AtomicContactWrites(this).revision(id)
 
-    private fun rawRevision(id: Int): RawRevision? {
-        val raw = android.provider.ContactsContract.RawContacts.CONTENT_URI
-        val uri = android.content.ContentUris.withAppendedId(raw, id.toLong())
-        val fields = arrayOf("version", "contact_id", "account_name", "account_type", "data_set", "deleted")
-        return contentResolver.query(uri, fields, null, null, null)?.use { c ->
-            if (!c.moveToFirst() || c.getInt(5) != 0) null
-            else RawRevision(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4))
-        }
-    }
-
-    private fun sourceStillCurrent(original: Contact, expected: RawRevision?): Boolean {
+    private fun sourceStillCurrent(original: Contact, expected: ContactRevision?): Boolean {
         if (original.id == 0) return true
         if (!original.isPrivate()) return expected != null && rawRevision(original.id) == expected
         val current = ContactsHelper(this).getContactWithId(original.id, true) ?: return false
@@ -807,7 +802,8 @@ open class EditContactActivity : ContactActivity() {
         val current = contact ?: return false
         val draft = fillContactValues()
         val baseline = baselineContact ?: return false
-        return baseline.copy(source = originalContactSource) != draft ||
+        return (originalRevision?.let { it.account != editorAccount } == true) ||
+            baseline.copy(source = originalContactSource) != draft ||
             originalContactSource != draft.source || originalRingtone != draft.ringtone ||
             originalGroupIds != current.groups.map { it.id }.toSet()
     }
@@ -1268,6 +1264,7 @@ open class EditContactActivity : ContactActivity() {
 
     private fun setupContactSource() {
         originalContactSource = contact!!.source
+        editorAccount = if (contact!!.isPrivate()) EditorAccount.PRIVATE else originalRevision?.account ?: editorAccount
         updateSourceLabel(originalContactSource)
     }
 
@@ -1282,24 +1279,11 @@ open class EditContactActivity : ContactActivity() {
     }
 
     private fun setupNewContact() {
-        val preferred = if (hasContactPermissions()) config.lastUsedContactSource else SMT_PRIVATE
-        originalContactSource = preferred
-        val newContact = getEmptyContact().copy(source = preferred)
-        contact = newContact
-        updateSourceLabel(preferred)
-        if (!hasContactPermissions()) return
-
-        val requestRevision = sourceRevision
-        ContactsHelper(this).getSaveableContactSources { sources ->
-            val sourceNames = sources.map { it.name }
-            runOnUiThread {
-                if (isDestroyed || isFinishing || saveGate.active || contact !== newContact || sourceRevision != requestRevision) return@runOnUiThread
-                val available = resolveNewContactSource(preferred, sourceNames, SMT_PRIVATE)
-                originalContactSource = available
-                newContact.source = available
-                updateSourceLabel(available)
-            }
-        }
+        editorAccount = if (!hasContactPermissions() || config.lastUsedContactSource == SMT_PRIVATE) EditorAccount.PRIVATE
+            else runCatching { EditorAccount.local(this) }.getOrDefault(EditorAccount.PRIVATE)
+        originalContactSource = editorAccount.source
+        contact = getEmptyContact().copy(source = originalContactSource)
+        updateSourceLabel(originalContactSource)
     }
 
     private fun setupTypePickers() {
@@ -1546,11 +1530,12 @@ open class EditContactActivity : ContactActivity() {
         val target = contact ?: return
         if (saveGate.active || deleteGate.active) return
         val requestRevision = ++sourceRevision
-        showContactSourcePicker(target.source) { selected ->
+        showContactSourcePicker(editorAccount) { selected, label ->
             runOnUiThread {
                 if (isDestroyed || isFinishing || saveGate.active || deleteGate.active || contact !== target || sourceRevision != requestRevision) return@runOnUiThread
-                target.source = if (selected == getString(R.string.phone_storage_hidden)) SMT_PRIVATE else selected
-                updateSourceLabel(target.source)
+                editorAccount = selected
+                target.source = selected.source
+                binding.contactSource.text = label.ifEmpty { getString(R.string.phone_storage) }
             }
         }
     }
@@ -1581,7 +1566,9 @@ open class EditContactActivity : ContactActivity() {
 
         val original = baselineContact?.copy(source = originalContactSource) ?: return
         val draft = fillContactValues()
-        val moving = original.id != 0 && original.source != draft.source
+        val destination = editorAccount
+        val from = if (original.isPrivate()) EditorAccount.PRIVATE else originalRevision?.account
+        val moving = original.id != 0 && from != destination
         if ((!draft.isPrivate() || (moving && !original.isPrivate())) && !hasContactPermissions()) {
             toast(R.string.contact_write_permission_required)
             return
@@ -1589,7 +1576,7 @@ open class EditContactActivity : ContactActivity() {
         if (moving && !moveConfirmed) {
             val message = if (draft.groups.isNotEmpty()) R.string.contact_move_without_groups else R.string.contacts_confirm_account_move
             org.fossify.commons.dialogs.ConfirmationDialog(this, getString(message)) {
-                if (contact?.id == original.id && contact?.source == draft.source) saveContact(moveConfirmed = true)
+                if (contact?.id == original.id && editorAccount == destination) saveContact(moveConfirmed = true)
             }
             return
         }
@@ -1600,47 +1587,50 @@ open class EditContactActivity : ContactActivity() {
         val expected = originalRevision
         if (original.id == 0) toast(R.string.inserting)
         ensureBackgroundThread {
-            val fresh = runCatching { sourceStillCurrent(original, expected) }.getOrDefault(false)
-            if (!fresh) {
-                runOnUiThread {
-                    saveGate.finish()
-                    if (!isFinishing && !isDestroyed) toast(R.string.contacts_changed_during_edit)
-                }
-                return@ensureBackgroundThread
-            }
+            val provider = AtomicContactWrites(this)
             val result = runCatching {
                 val helper = ContactsHelper(this)
+                fun insert(target: Contact): Boolean =
+                    if (destination.privateStore) helper.insertContact(target) else provider.insert(target, destination)
+                fun privateWrite(action: () -> Boolean): Boolean {
+                    val db = ContactsDatabase.getInstance(applicationContext) ?: return false
+                    return db.runInTransaction(Callable {
+                        if (!sourceStillCurrent(original, null)) false
+                        else {
+                            check(action()) { "Private contact write did not complete" }
+                            true
+                        }
+                    })
+                }
+                val photoChanged = original.photoUri != draft.photoUri ||
+                    (original.isPrivate() && (original.photo == null) != (draft.photo == null))
                 when {
                     moving -> moveContact(
-                        insert = { insertMovedContact(helper, draft) },
-                        removeOriginal = { sourceStillCurrent(original, expected) && deleteExactContact(original) }
+                        insert = {
+                            if (!sourceStillCurrent(original, expected)) false
+                            else insert(draft.copy(id = 0, contactId = 0, groups = arrayListOf()))
+                        },
+                        removeOriginal = {
+                            if (original.isPrivate()) {
+                                if (original.photo != null || original.photoUri.isNotBlank()) false
+                                else privateWrite { deleteExactContact(original) }
+                            } else expected?.let {
+                                !provider.hasUnrepresentedMoveData(original, it) && provider.delete(it)
+                            } == true
+                        }
                     )
-                    draft.id == 0 -> if (helper.insertContact(draft)) ContactWriteResult.SAVED else ContactWriteResult.FAILED
-                    helper.updateContact(draft, getPhotoUpdateStatus(original.photoUri, draft.photoUri)) -> ContactWriteResult.SAVED
+                    original.id == 0 -> if (insert(draft)) ContactWriteResult.SAVED else ContactWriteResult.FAILED
+                    original.isPrivate() -> if (privateWrite {
+                        helper.updateContact(draft, getPhotoUpdateStatus(original.photoUri, draft.photoUri))
+                    }) ContactWriteResult.SAVED else ContactWriteResult.FAILED
+                    expected != null && provider.update(original, draft, expected, photoChanged) -> ContactWriteResult.SAVED
                     else -> ContactWriteResult.FAILED
                 }
-            }.getOrDefault(ContactWriteResult.FAILED)
-            completeSave(result, draft.source)
-        }
-    }
-
-    private fun insertMovedContact(helper: ContactsHelper, draft: Contact): Boolean {
-        val destination = draft.copy(id = 0, contactId = 0, groups = arrayListOf())
-        // Private records may have only a bitmap; the system insert API reads photos from a URI.
-        val bitmap = destination.photo
-        if (destination.isPrivate() || destination.photoUri.isNotEmpty() || bitmap == null) {
-            return helper.insertContact(destination)
-        }
-        val directory = File(cacheDir, "my_cache").apply { mkdirs() }
-        val temporaryPhoto = File.createTempFile("contact-move-", ".png", directory)
-        return try {
-            if (!temporaryPhoto.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }) {
-                false
-            } else {
-                helper.insertContact(destination.copy(photoUri = getCachePhotoUri(temporaryPhoto).toString()))
+            }.getOrElse {
+                if (original.id != 0 && !runCatching { sourceStillCurrent(original, expected) }.getOrDefault(false))
+                    ContactWriteResult.STALE else ContactWriteResult.FAILED
             }
-        } finally {
-            temporaryPhoto.delete()
+            completeSave(result, draft.source)
         }
     }
 
@@ -1648,8 +1638,8 @@ open class EditContactActivity : ContactActivity() {
         runOnUiThread {
             saveGate.finish()
             if (isFinishing || isDestroyed) return@runOnUiThread
-            if (result == ContactWriteResult.FAILED) {
-                toast(R.string.contact_save_failed)
+            if (result == ContactWriteResult.FAILED || result == ContactWriteResult.STALE) {
+                toast(if (result == ContactWriteResult.STALE) R.string.contacts_changed_during_edit else R.string.contact_save_failed)
                 return@runOnUiThread
             }
             config.lastUsedContactSource = source

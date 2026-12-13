@@ -33,6 +33,7 @@ import com.shomer.contacts.helpers.KEY_NAME
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.ContactPickerPolicy
 import com.shomer.contacts.helpers.RefreshQueue
+import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
 class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
@@ -51,6 +52,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private val contactsFavoritesList = arrayListOf(TAB_CONTACTS, TAB_FAVORITES)
     private lateinit var visibleTabs: List<Int>
     private val refreshQueue = RefreshQueue()
+    private val providerLoad = ProviderLoadDeadline()
     private var isResolvingSelection = false
     private var pickerGeneration = 0L
 
@@ -101,6 +103,11 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
+    override fun onDestroy() {
+        providerLoad.cancel()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         updateMenuColors()
@@ -143,6 +150,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     private fun setupOptionsMenu() {
         binding.insertEditMenu.requireToolbar().inflateMenu(R.menu.menu_insert_or_edit)
+        binding.insertEditMenu.requireToolbar().menu.add(0, R.id.dpad_retry_contacts, 1, R.string.contacts_retry_load)
         binding.insertEditMenu.toggleHideOnScroll(false)
         binding.insertEditMenu.setupMenu()
 
@@ -160,6 +168,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             when (menuItem.itemId) {
                 R.id.sort -> showSortingDialog()
                 R.id.filter -> showFilterDialog()
+                R.id.dpad_retry_contacts -> refreshContacts(getTabsMask())
                 else -> return@setOnMenuItemClickListener false
             }
             return@setOnMenuItemClickListener true
@@ -293,6 +302,10 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             }
 
             val mime = specialMimeType
+            val request = providerLoad.begin {
+                refreshQueue.complete()
+                if (!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+            }
             ensureBackgroundThread {
                 val sources = getVisibleContactSources()
                 ContactsHelper(this).getContacts { result ->
@@ -300,7 +313,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                         ContactPickerPolicy.canShow(isSelectContactIntent, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
                     }
                     runOnUiThread publish@{
-                        if (isDestroyed || isFinishing) return@publish
+                        if (!providerLoad.finish(request) || isDestroyed || isFinishing) return@publish
                         val pending = refreshQueue.complete()
                         if (pending != 0) {
                             refreshContacts(refreshTabsMask or pending)
@@ -355,7 +368,21 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         if (isResolvingSelection || contact.isPrivate()) return
         val mime = specialMimeType
         if (mime == null) {
-            returnPickedUri(getContactPublicUri(contact))
+            isResolvingSelection = true
+            val request = ++pickerGeneration
+            val publicUri = getContactPublicUri(contact)
+            ensureBackgroundThread {
+                val live = runCatching {
+                    com.shomer.contacts.helpers.AtomicContactWrites(this).revision(contact.id)
+                        ?.takeIf { it.aggregate == contact.contactId.toLong() }
+                }.getOrNull()
+                runOnUiThread {
+                    if (pickerGeneration != request || isDestroyed || isFinishing) return@runOnUiThread
+                    isResolvingSelection = false
+                    if (live != null && hasPermission(PERMISSION_READ_CONTACTS)) returnPickedUri(publicUri)
+                    else toast(R.string.picker_contact_unavailable)
+                }
+            }
             return
         }
 

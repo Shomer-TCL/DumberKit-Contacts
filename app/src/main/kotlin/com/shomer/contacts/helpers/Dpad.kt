@@ -155,6 +155,7 @@ private class DpadFocusRetry(
     private val state = FocusRetryState(originalAdapter, currentItemId())
     private var remaining = 20
     private var finished = false
+    private var applyingFocus = false
     private val attempt = Runnable { tryFocus() }
 
     private fun currentItemId(): Long? = if (originalAdapter.hasStableIds() && position in 0 until originalAdapter.itemCount) {
@@ -176,7 +177,7 @@ private class DpadFocusRetry(
         val restoredByLayout = new != null && (new === list || list.findContainingItemView(new) != null) &&
             (list.isComputingLayout || list.isLayoutRequested)
         // Ignore a recycled/restored child during our own layout, not focus entering another surface.
-        if (new != null && old !== new && !restoredByLayout) finish()
+        if (!applyingFocus && new != null && old !== new && !restoredByLayout) finish()
     }
     private val touchObserver = object : RecyclerView.SimpleOnItemTouchListener() {
         override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
@@ -208,11 +209,15 @@ private class DpadFocusRetry(
         }
         val holder = list.findViewHolderForAdapterPosition(position)
         if (holder != null && list.canUseDpadList(visibleBounds = true) && state.mayRequestFocus(list.hasWindowFocus())) {
-            // Detach our observers before our own focus change. Restore the temporary anchor afterwards.
-            finish(restore = false)
-            holder.itemView.requestFocusFromTouch()
-            onFinished()
-        } else if (remaining-- > 0) {
+            applyingFocus = true
+            val accepted = try { holder.itemView.requestFocusFromTouch() } finally { applyingFocus = false }
+            if (accepted) {
+                finish(restore = false)
+                onFinished()
+                return
+            }
+        }
+        if (remaining-- > 0) {
             list.postDelayed(attempt, 50L)
         } else {
             finish()

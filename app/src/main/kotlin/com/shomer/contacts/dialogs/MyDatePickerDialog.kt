@@ -15,6 +15,8 @@ import org.fossify.commons.extensions.getProperTextColor
 import com.shomer.contacts.helpers.isDpadDarkTheme
 import android.os.SystemClock
 import android.view.KeyEvent
+import com.shomer.contacts.dpad.installOwnedDpadDialog
+import com.shomer.contacts.dpad.isFreshContactPress
 import android.view.View
 import android.view.ViewGroup
 import android.widget.NumberPicker
@@ -94,7 +96,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
 
         binding.datePicker.post { columns.firstOrNull()?.requestFocusFromTouch() }
 
-        alertDialog.setOnKeyListener { _, keyCode, event ->
+        installOwnedDpadDialog(alertDialog, activity) owned@{ keyCode, event ->
             // left/right walk one row: day → month → year → hide year → Cancel → OK (up/down change the values)
             if (event.action == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
                 val chain = columns + listOfNotNull(
@@ -106,15 +108,14 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                 if (index != -1) {
                     val next = if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) index + 1 else index - 1
                     chain.getOrNull(next)?.requestFocus()
-                    return@setOnKeyListener true
+                    return@owned true
                 }
             }
 
             val digit = keyCode - KeyEvent.KEYCODE_0
             val column = alertDialog.currentFocus as? NumberPicker
-            if (event.action != KeyEvent.ACTION_DOWN || digit !in 0..9 || column == null) {
-                return@setOnKeyListener false
-            }
+            if (digit !in 0..9 || column == null || fieldOf(column) == null) return@owned false
+            if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return@owned true
 
             val now = SystemClock.uptimeMillis()
             if (column != typedColumn || now - lastDigitTime > TYPING_TIMEOUT_MS) {
@@ -133,11 +134,10 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         var year = picker.year
         var month = picker.month
         var day = picker.dayOfMonth
-        val typed = typedDigits.toInt()
+        val typed = typedDigits.toIntOrNull() ?: return
 
-        when {
-            // the year column has a range of years, months are 0..11 shown as names, days are 1..28-31
-            column.maxValue > 31 -> {
+        when (fieldOf(column)) {
+            DateField.YEAR -> {
                 if (typedDigits.length < 4) {
                     return
                 }
@@ -145,7 +145,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                 typedDigits = ""
             }
 
-            column.maxValue == 11 -> {
+            DateField.MONTH -> {
                 if (typed in 1..12) {
                     month = typed - 1
                 }
@@ -154,7 +154,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                 }
             }
 
-            else -> {
+            DateField.DAY -> {
                 if (typed in 1..31) {
                     day = typed
                 }
@@ -162,10 +162,22 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                     typedDigits = ""
                 }
             }
+            null -> return
         }
 
         val maxDay = Calendar.getInstance().apply { set(year, month, 1) }.getActualMaximum(Calendar.DAY_OF_MONTH)
         picker.updateDate(year, month, day.coerceAtMost(maxDay))
+    }
+
+    private enum class DateField { YEAR, MONTH, DAY }
+
+    private fun fieldOf(column: NumberPicker): DateField? = when (runCatching {
+        column.resources.getResourceEntryName(column.id).substringAfterLast('_')
+    }.getOrNull()) {
+        "year" -> DateField.YEAR
+        "month" -> DateField.MONTH
+        "day" -> DateField.DAY
+        else -> null // Let an unknown OEM/locale picker use its native key handling.
     }
 
     private fun View.findNumberPickers(): List<NumberPicker> {

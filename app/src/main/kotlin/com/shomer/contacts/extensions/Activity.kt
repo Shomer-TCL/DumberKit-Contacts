@@ -35,7 +35,7 @@ import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.activities.ViewContactActivity
 import com.shomer.contacts.dialogs.ImportContactsDialog
 import com.shomer.contacts.helpers.SharedVCardFiles
-import com.shomer.contacts.helpers.ContactSourceSelection
+import com.shomer.contacts.helpers.EditorAccount
 import com.shomer.contacts.helpers.findDuplicatesOfContact
 import com.shomer.contacts.helpers.VcfExporter
 
@@ -46,29 +46,21 @@ fun SimpleActivity.startCallIntent(recipient: String) {
     launchActivityIntent(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
 }
 
-fun SimpleActivity.showContactSourcePicker(currentSource: String, callback: (newSource: String) -> Unit) {
+internal fun SimpleActivity.showContactSourcePicker(current: EditorAccount, onSelected: (EditorAccount, String) -> Unit) {
     ContactsHelper(this).getSaveableContactSources { sources ->
-        val items = ArrayList<RadioItem>()
-        var sourceNames = sources.map { it.name }
-        var currentSourceIndex = sourceNames.indexOfFirst { it == currentSource }
-        sourceNames = sources.map { it.publicName }
-
-        sourceNames.forEachIndexed { index, account ->
-            items.add(RadioItem(index, account))
-            if (currentSource == SMT_PRIVATE && account == getString(R.string.phone_storage_hidden)) {
-                currentSourceIndex = index
-            }
-        }
-
-        val availableNames = sources.map { it.name }
+        val labels = sources.groupingBy { it.publicName }.eachCount()
+        val choices = sources.map {
+            val label = if (labels[it.publicName] == 1) it.publicName else "${it.publicName} (${it.type})"
+            EditorAccount.fromSource(it.name, it.type) to label
+        }.distinctBy { it.first }
+        val items = choices.mapIndexedTo(ArrayList()) { index, choice -> RadioItem(index, choice.second) }
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
-            if (items.isEmpty()) {
-                toast(R.string.contacts_no_writable_accounts)
-                return@runOnUiThread
-            }
-            DpadRadioGroupDialog(this, items, currentSourceIndex) { selection ->
-                if (!isFinishing && !isDestroyed) ContactSourceSelection.nameAt(availableNames, selection)?.let(callback)
+            if (items.isEmpty()) { toast(R.string.contacts_no_writable_accounts); return@runOnUiThread }
+            DpadRadioGroupDialog(this, items, choices.indexOfFirst { it.first == current }) { selection ->
+                if (!isFinishing && !isDestroyed) choices.getOrNull(selection as? Int ?: -1)?.let {
+                    onSelected(it.first, it.second)
+                }
             }
         }
     }

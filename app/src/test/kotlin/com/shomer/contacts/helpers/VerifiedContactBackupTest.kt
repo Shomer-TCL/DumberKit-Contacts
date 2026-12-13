@@ -37,6 +37,25 @@ class VerifiedContactBackupTest {
         assertEquals(listOf(collision.name), target.list()!!.toList())
     }
 
+    @Test fun localReceiptIsPublishedLastAndNamesOnlyVerifiedPlaintextParts() {
+        val cache = temp.newFolder("receipt-input")
+        val folder = temp.newFolder("receipt-target")
+        val parts = ContactBackupParts.stageEncoded(cache, "complete.vcf",
+            sequenceOf(card("a"), card("b")), { false }, maxCards = 1)
+        assertEquals(2, ContactBackupParts.writeLocal(folder, parts))
+        val marker = File(folder, "complete.contacts-set.json")
+        val receipt = com.google.gson.JsonParser.parseString(marker.readText()).asJsonObject
+        assertEquals("shomer-contacts-vcard-set-v1", receipt.get("format").asString)
+        assertEquals(2, receipt.getAsJsonArray("parts").size())
+        for (entry in receipt.getAsJsonArray("parts")) {
+            val record = entry.asJsonObject
+            val file = File(folder, record.get("file").asString)
+            assertEquals(file.length(), record.get("bytes").asLong)
+            assertEquals(file.inputStream().use(ContactBackupParts::digest), record.get("sha256").asString)
+            assertTrue(file.readText().startsWith("BEGIN:VCARD"))
+        }
+    }
+
     @Test fun oversizeContactLeavesNoStagedParts() {
         val cache = temp.newFolder("oversize")
         assertThrows(IOException::class.java) {

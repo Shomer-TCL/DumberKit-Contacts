@@ -44,7 +44,9 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     private var groupContacts = ArrayList<Contact>()
     private var wasInit = false
     private val refreshState = ContactsListState()
-    private var pendingRingtoneTargets: ContactChangeBatch<Contact>? = null
+    private var pendingRingtoneTargets: List<Contact>? = null
+    private val memberLoad = com.shomer.contacts.helpers.ProviderLoadDeadline()
+    private var confirmingMembers = false
     private val binding by viewBinding(ActivityGroupContactsBinding::inflate)
     lateinit var group: Group
 
@@ -172,7 +174,9 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             val extras = resultData?.extras ?: return
             if (extras.containsKey(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)) {
                 val uri = extras.getParcelable<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-                setRingtoneOnSelected(intended, uri)
+                withFreshMembers(intended) { members ->
+                    setRingtoneOnSelected(ContactChangeBatch(members), uri)
+                }
             }
         }
     }
@@ -213,31 +217,53 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         }
     }
 
-    private fun sendSMSToGroup() {
-        if (groupContacts.isEmpty()) {
-            toast(org.fossify.commons.R.string.no_contacts_found)
-        } else {
-            sendSMSToContacts(groupContacts)
-        }
-    }
-
-    private fun sendEmailToGroup() {
-        if (groupContacts.isEmpty()) {
-            toast(org.fossify.commons.R.string.no_contacts_found)
-        } else {
-            sendEmailToContacts(groupContacts)
-        }
-    }
-
-    private fun assignRingtoneToGroup() {
-        if (groupContacts.isEmpty()) {
+    /** Refresh the actual group before opening a composer and again after returning from ringtone selection. */
+    private fun withFreshMembers(expected: List<Contact>, action: (ArrayList<Contact>) -> Unit) {
+        if (!::group.isInitialized || confirmingMembers || isFinishing || isDestroyed) return
+        if (expected.isEmpty()) {
             toast(org.fossify.commons.R.string.no_contacts_found)
             return
         }
-        pendingRingtoneTargets = ContactChangeBatch(groupContacts.distinctBy { it.id to it.isPrivate() })
-        val ringtonePickerIntent = getRingtonePickerIntent()
+        val id = group.id ?: return
+        val displayed = groupFingerprint(expected)
+        confirmingMembers = true
+        val request = memberLoad.begin {
+            confirmingMembers = false
+            if (!isFinishing && !isDestroyed) toast(R.string.contacts_load_timed_out)
+        }
+        ContactsHelper(this).getContacts { contacts ->
+            val fresh = contacts.filterTo(ArrayList()) { person -> person.groups.any { it.id == id } }
+            runOnUiThread {
+                if (!memberLoad.finish(request)) return@runOnUiThread
+                confirmingMembers = false
+                if (isFinishing || isDestroyed || group.id != id) return@runOnUiThread
+                if (displayed != groupFingerprint(fresh)) {
+                    toast(R.string.contacts_group_members_changed)
+                    refreshContacts()
+                } else action(fresh)
+            }
+        }
+    }
+
+    private fun groupFingerprint(contacts: List<Contact>) = contacts.associate {
+        (it.id to it.isPrivate()) to Triple(it.getNameToDisplay(),
+            it.phoneNumbers.map { number -> number.value to number.isPrimary },
+            it.emails.map { address -> address.value })
+    }
+
+    override fun onDestroy() {
+        memberLoad.cancel()
+        super.onDestroy()
+    }
+
+    private fun sendSMSToGroup() = withFreshMembers(groupContacts.toList()) { sendSMSToContacts(it) }
+
+    private fun sendEmailToGroup() = withFreshMembers(groupContacts.toList()) { sendEmailToContacts(it) }
+
+    private fun assignRingtoneToGroup() = withFreshMembers(groupContacts.toList()) { fresh ->
+        pendingRingtoneTargets = fresh.distinctBy { it.id to it.isPrivate() }
         try {
-            startActivityForResult(ringtonePickerIntent, INTENT_SELECT_RINGTONE)
+            startActivityForResult(getRingtonePickerIntent(), INTENT_SELECT_RINGTONE)
         } catch (e: Exception) {
             pendingRingtoneTargets = null
             showErrorToast(e)

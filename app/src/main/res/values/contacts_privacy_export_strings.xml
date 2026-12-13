@@ -14,4 +14,10 @@
     <item name="dpad_contact_binding" type="id" />
     <string name="contacts_backup_reselect_accounts">Automatic backups: choose accounts again</string>
     <string name="contacts_backup_retry_settings">Automatic backups: last backup failed</string>
+    <string name="contacts_searching">Searching contacts…</string>
+    <string name="contacts_search_try_again">Search is busy. Try typing again.</string>
+    <string name="contacts_load_timed_out">Contacts took too long to load. Try again.</string>
+    <string name="contacts_retry_load">Reload contacts</string>
+    <string name="contacts_group_members_changed">Group members or their details changed. Review the group and try again.</string>
+    <item name="dpad_retry_contacts" type="id" />
 </resources>

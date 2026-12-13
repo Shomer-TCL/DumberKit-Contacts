@@ -12,6 +12,7 @@ import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.views.MyTextView
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isFreshContactPress
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ContactJumpLetters
 
@@ -75,10 +76,10 @@ class DpadLetterDialog(
 
         // no buttons: Back closes the dialog
         val builder = activity.getAlertDialogBuilder()
-            .setOnKeyListener { _, keyCode, event -> handleDigit(keyCode, event) }
 
         activity.setupDialogStuff(grid, builder, R.string.dpad_jump_to_letter) { alertDialog ->
             dialog = alertDialog
+            installOwnedDpadDialog(alertDialog, activity, ::handleDigit)
             val start = cells[currentLetter]?.takeIf { it.isFocusable } ?: cells.values.firstOrNull { it.isFocusable }
             grid.post { start?.requestFocus() }
         }

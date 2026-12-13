@@ -1,6 +1,6 @@
 package com.shomer.contacts.helpers
 
-internal enum class ContactWriteResult { FAILED, SAVED, COPY_SAVED }
+internal enum class ContactWriteResult { FAILED, SAVED, COPY_SAVED, STALE }
 
 /** The destination must be committed before attempting removal of the original. */
 internal fun moveContact(insert: () -> Boolean, removeOriginal: () -> Boolean): ContactWriteResult {

@@ -42,6 +42,36 @@ internal data class BackupPart(val name: String, val file: File)
 
 /** Every published file independently fits the standard importer's ordinary vCard limits. */
 internal object ContactBackupParts {
+    private fun markerName(names: List<String>): String {
+        val first = names.first().removeSuffix(".vcf")
+        return first.removeSuffix(if (names.size > 1) "-part-1-of-${names.size}" else "") + ".contacts-set.json"
+    }
+
+    internal fun digest(input: java.io.InputStream): String {
+        val bytes = ByteArray(8192)
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        while (true) {
+            val n = input.read(bytes)
+            if (n < 0) break
+            check(n > 0)
+            hash.update(bytes, 0, n)
+        }
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun receipt(parts: List<BackupPart>): ByteArray {
+        val records = com.google.gson.JsonArray()
+        for (part in parts) records.add(com.google.gson.JsonObject().apply {
+            addProperty("file", part.name)
+            addProperty("bytes", part.file.length())
+            addProperty("sha256", part.file.inputStream().use(::digest))
+        })
+        return com.google.gson.JsonObject().apply {
+            addProperty("format", "shomer-contacts-vcard-set-v1")
+            add("parts", records)
+        }.toString().toByteArray(Charsets.UTF_8)
+    }
+
     fun names(preferred: String, count: Int, occupied: (String) -> Boolean): List<String> {
         require(count > 0)
         val stem = preferred.removeSuffix(".vcf")
@@ -49,7 +79,7 @@ internal object ContactBackupParts {
         for (suffix in 0..9999) {
             val base = if (suffix == 0) stem else "${stem}_$suffix"
             val planned = if (count == 1) listOf("$base.vcf") else (1..count).map { "$base-part-$it-of-$count.vcf" }
-            if (planned.none(occupied)) return planned
+            if (planned.none(occupied) && !occupied(markerName(planned))) return planned
         }
         throw IOException("No available backup names")
     }
@@ -102,52 +132,75 @@ internal object ContactBackupParts {
     }
 
     fun writeLocal(folder: File, parts: List<BackupPart>, stillAllowed: () -> Boolean = { true }): Int {
+        require(parts.isNotEmpty())
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot open backup folder")
         val created = ArrayList<File>()
+        fun publish(name: String, input: () -> java.io.InputStream, length: Long): File {
+            if (!stillAllowed()) throw IOException("Export permission or destination changed")
+            val dest = File(folder, name)
+            val pending = File.createTempFile(".unfinished-", ".partial", folder)
+            try {
+                val written = pending.outputStream().use { out -> input().use { it.copyTo(out) } }
+                if (written != length || !stillAllowed()) throw IOException("Incomplete backup")
+                if (!dest.createNewFile()) throw IOException("Backup name already exists")
+                created.add(dest)
+                java.nio.file.Files.move(pending.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                return dest
+            } finally { pending.delete() }
+        }
         try {
-            parts.forEach { part ->
-                if (!stillAllowed()) throw IOException("Export permission or destination changed")
-                val dest = File(folder, part.name)
-                val pending = File.createTempFile(".unfinished-", ".partial", folder)
-                try {
-                    val written = pending.outputStream().use { out -> part.file.inputStream().use { it.copyTo(out) } }
-                    if (written != part.file.length() || !stillAllowed()) throw IOException("Incomplete backup")
-                    if (!dest.createNewFile()) throw IOException("Backup name already exists")
-                    created.add(dest)
-                    java.nio.file.Files.move(pending.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                } finally {
-                    pending.delete()
-                }
+            for (part in parts) {
+                val file = publish(part.name, part.file::inputStream, part.file.length())
+                if (file.inputStream().use(::digest) != part.file.inputStream().use(::digest))
+                    throw IOException("Backup read-back did not match")
             }
-            return created.size
+            val manifest = receipt(parts)
+            val marker = publish(markerName(parts.map { it.name }), manifest::inputStream, manifest.size.toLong())
+            if (marker.inputStream().use(::digest) != manifest.inputStream().use(::digest))
+                throw IOException("Backup manifest read-back did not match")
+            return parts.size
         } catch (e: Exception) {
             created.forEach { it.delete() }
             throw e
         }
     }
 
-    /** Work with a temporary SAF document before publishing the requested name. */
+    /** Verify every SAF part before adding the manifest. Interrupted sets without a manifest are not complete. */
     fun writeTree(context: Context, parent: Uri, parts: List<BackupPart>, stillAllowed: () -> Boolean = { true }): Int {
+        require(parts.isNotEmpty())
         val resolver = context.contentResolver
         val owned = ArrayList<Uri>()
+        fun publish(name: String, mime: String, input: () -> java.io.InputStream, length: Long): Uri {
+            if (!stillAllowed()) throw IOException("Export permission or destination changed")
+            if (name in existingNames(context, parent)) throw IOException("Backup name already exists")
+            val temporaryName = ".unfinished-${UUID.randomUUID()}.${name.substringAfterLast('.')}"
+            val temporary = DocumentsContract.createDocument(resolver, parent, mime, temporaryName)
+                ?: throw IOException("Destination cannot create a backup")
+            owned.add(temporary)
+            val written = checkNotNull(resolver.openOutputStream(temporary, "wt")).use { out -> input().use { it.copyTo(out) } }
+            if (written != length || !stillAllowed()) throw IOException("Incomplete backup")
+            val published = DocumentsContract.renameDocument(resolver, temporary, name)
+                ?: throw IOException("Destination cannot finish a backup")
+            owned[owned.lastIndex] = published
+            val actualName = checkNotNull(resolver.query(published,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)).use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+            if (actualName != name || !stillAllowed()) throw IOException("Backup destination changed the filename")
+            return published
+        }
         try {
             for (part in parts) {
-                if (!stillAllowed()) throw IOException("Export permission or destination changed")
-                val temporaryName = ".unfinished-${UUID.randomUUID()}.vcf"
-                val temporary = DocumentsContract.createDocument(resolver, parent, "text/x-vcard", temporaryName)
-                    ?: throw IOException("Destination cannot create a backup")
-                owned.add(temporary)
-                val written = checkNotNull(resolver.openOutputStream(temporary, "wt")).use { out ->
-                    part.file.inputStream().use { it.copyTo(out) }
-                }
-                if (written != part.file.length() || !stillAllowed()) throw IOException("Incomplete backup")
-                val published = DocumentsContract.renameDocument(resolver, temporary, part.name)
-                    ?: throw IOException("Destination cannot finish a backup")
-                owned[owned.lastIndex] = published
-                if (!stillAllowed()) throw IOException("Export permission or destination changed")
+                val uri = publish(part.name, "text/x-vcard", part.file::inputStream, part.file.length())
+                val content = checkNotNull(resolver.openInputStream(uri)).use(::digest)
+                if (content != part.file.inputStream().use(::digest)) throw IOException("Backup read-back did not match")
             }
-            return owned.size
+            val manifest = receipt(parts)
+            val marker = publish(markerName(parts.map { it.name }), "application/json", manifest::inputStream, manifest.size.toLong())
+            if (checkNotNull(resolver.openInputStream(marker)).use(::digest) != manifest.inputStream().use(::digest))
+                throw IOException("Backup manifest read-back did not match")
+            return parts.size
         } catch (e: Exception) {
             owned.forEach { uri -> runCatching { DocumentsContract.deleteDocument(resolver, uri) } }
             throw e

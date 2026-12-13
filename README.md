@@ -162,3 +162,7 @@ Exports use ordinary plaintext vCards. Choose the exact accounts and a destinati
 Imports are pinned to the exact Android local account. If the destination changes, the import stops instead of redirecting to an account that may sync. The copy phase can be canceled without writing contacts, and times out if the provider stalls. Reimporting a card recorded by the new importer skips its existing receipt; previously imported contacts without receipts are not guessed or merged.
 
 Private contacts stay private by default. The optional access switch only admits a matching, same-signed Shomer Phone with Contacts permission; enable it again after upgrading if wanted. Contacts sends call destinations to the Android dialer for preview; Phone owns calling confirmation and line selection.
+
+### Verifying a backup set
+
+New backups finish with a .contacts-set.json manifest. It lists the ordered vCard filenames, byte sizes, and SHA-256 values, and is published only after the app verifies the written parts. Import the listed vCards; do not import the manifest itself. If an interrupted backup leaves numbered files but no matching manifest, treat that set as incomplete and retry. Older standalone vCards without manifests can still be imported. A vCard does not recreate provider accounts, credentials, raw-contact links, permission grants, or device-specific ringtone storage.

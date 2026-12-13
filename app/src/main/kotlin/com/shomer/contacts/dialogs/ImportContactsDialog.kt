@@ -12,6 +12,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.helpers.ImportStatus
 import com.shomer.contacts.helpers.VCardImportJobs
@@ -79,6 +80,7 @@ internal fun showVCardImportStatus(
         activity.lifecycle.removeObserver(lifecycle)
     }
     dialog.show()
+    installOwnedDpadDialog(dialog, activity)
     activity.lifecycle.addObserver(lifecycle)
     jobs.updates.observe(activity, observer)
 }

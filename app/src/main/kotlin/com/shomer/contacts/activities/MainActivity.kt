@@ -66,6 +66,7 @@ import com.shomer.contacts.fragments.MyViewPagerFragment
 import com.shomer.contacts.helpers.ALL_TABS_MASK
 import com.shomer.contacts.helpers.ContactsChanges
 import com.shomer.contacts.helpers.RefreshQueue
+import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.helpers.ContactJumpLetters
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.focusItem
@@ -80,6 +81,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private var werePermissionsHandled = false
     private var isFirstResume = true
     private val refreshQueue = RefreshQueue()
+    private val providerLoad = ProviderLoadDeadline()
     private var focusTopBarOnStart = true
 
     /** Title of a group just created on the Groups tab, focused once the list is reloaded ("" = just the list). */
@@ -273,6 +275,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun onDestroy() {
+        providerLoad.cancel()
         super.onDestroy()
         if (isContactsObserverRegistered) {
             contentResolver.unregisterContentObserver(contactsObserver)
@@ -455,6 +458,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private fun showMoreMenu() {
         this.dpadPopupMenu(binding.mainMore).apply {
             inflate(R.menu.menu)
+            menu.add(0, R.id.dpad_retry_contacts, 1, R.string.contacts_retry_load)
             refreshMenuItems(menu)
             setOnMenuItemClickListener { onMenuItemClicked(it) }
             show()
@@ -470,6 +474,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             R.id.column_count -> changeColumnCount()
             R.id.create_new -> getCurrentFragment()?.fabClicked()
             R.id.settings -> launchSettings()
+            R.id.dpad_retry_contacts -> refreshContacts(ALL_TABS_MASK)
             else -> return false
         }
         return true
@@ -544,7 +549,12 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     /** Moves focus into the list of the visible tab, keeping [position] if given. */
     private fun focusCurrentList(position: Int = -1): Boolean {
-        return getCurrentFragment()?.focusContent(position) == true
+        val fragment = getCurrentFragment() ?: return false
+        if (isSearchOpen && currentFocus === binding.mainSearchInput && fragment.whenSearchReady {
+                if (hasWindowFocus() && isSearchOpen && currentFocus === binding.mainSearchInput &&
+                    getCurrentFragment() === fragment) fragment.focusContent(position)
+            }) return true
+        return fragment.focusContent(position)
     }
 
     /**
@@ -1091,11 +1101,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         pausedAnchor = null
         contactsChanged = false
         ContactsChanges.pending = false
+        val request = providerLoad.begin {
+            refreshQueue.complete()
+            contactsChanged = true
+            if (!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+        }
         ensureBackgroundThread {
-            // finding out the visible accounts queries the database, do it here instead of on the main thread
             val visibleSources = getVisibleContactSources()
             ContactsHelper(this).getContacts { contacts ->
                 runOnUiThread {
+                    if (!providerLoad.finish(request) || isDestroyed || isFinishing) return@runOnUiThread
                     val pending = refreshQueue.complete()
                     if (pending != 0) {
                         if (restoreFocus && focusRequest == focusNavigation && pausedAnchor == null) pausedAnchor = anchor

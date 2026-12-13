@@ -39,6 +39,10 @@ import com.shomer.contacts.helpers.matchesT9
 import com.shomer.contacts.helpers.toT9
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.Future
 
 abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(context: Context, attributeSet: AttributeSet) :
     CoordinatorLayout(context, attributeSet) {
@@ -46,6 +50,34 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     protected var allContacts = ArrayList<Contact>()
 
     private val listState = ContactsListState()
+    private var searchVersion = 0L
+    private var searchTask: Future<*>? = null
+    private var searchPending = false
+    private var searchReadyAction: (() -> Unit)? = null
+
+    companion object {
+        private val searches = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+    }
+
+    fun whenSearchReady(action: () -> Unit): Boolean {
+        if (!searchPending) return false
+        searchReadyAction = action
+        return true
+    }
+
+    private fun cancelSearchWork() {
+        searchVersion++
+        searchTask?.cancel(true)
+        searchTask = null
+        searchPending = false
+        searchReadyAction = null
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelSearchWork()
+        super.onDetachedFromWindow()
+    }
     private var contactsIgnoringSearch = listOf<Contact>()
     private var groupsIgnoringSearch = listOf<Group>()
     private lateinit var config: Config
@@ -299,36 +331,56 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     private fun applySearch(fixedText: String) {
         val adapter = innerBinding.fragmentList.adapter
         if (adapter is ContactsAdapter) {
-            val shouldNormalize = fixedText.normalizeString() == fixedText
-            val phoneQuery = ContactsListState.phoneQuery(fixedText)?.normalizePhoneNumber()?.takeIf { it.isNotEmpty() }
-            val filtered = contactsIgnoringSearch.filter {
-                getProperText(it.getNameToDisplay(), shouldNormalize).contains(fixedText, true) ||
-                    it.getNameToDisplay().matchesT9(fixedText) ||
-                    getProperText(it.nickname, shouldNormalize).contains(fixedText, true) ||
-                    (phoneQuery != null && it.phoneNumbers.any { it.normalizedNumber.contains(phoneQuery, true) }) ||
-                    it.emails.any { it.value.contains(fixedText, true) } ||
-                    it.addresses.any { getProperText(it.value, shouldNormalize).contains(fixedText, true) } ||
-                    it.IMs.any { it.value.contains(fixedText, true) } ||
-                    getProperText(it.notes, shouldNormalize).contains(fixedText, true) ||
-                    getProperText(it.organization.company, shouldNormalize).contains(fixedText, true) ||
-                    getProperText(it.organization.jobPosition, shouldNormalize).contains(fixedText, true) ||
-                    it.websites.any { it.contains(fixedText, true) }
-            } as ArrayList
+            val owner = activity ?: return
+            cancelSearchWork()
+            val generation = searchVersion
+            searchPending = true
+            val snapshot = contactsIgnoringSearch
+            innerBinding.fragmentPlaceholder.text = owner.getString(R.string.contacts_searching)
+            showSearchResults(false) // Don't offer stale rows under a new query.
+            searches.purge()
+            try {
+                searchTask = searches.submit {
+                    val shouldNormalize = fixedText.normalizeString() == fixedText
+                    val phoneQuery = ContactsListState.phoneQuery(fixedText)?.normalizePhoneNumber()?.takeIf { it.isNotEmpty() }
+                    val filtered = snapshot.filter {
+                        if (Thread.currentThread().isInterrupted) return@submit
+                        getProperText(it.getNameToDisplay(), shouldNormalize).contains(fixedText, true) ||
+                            it.getNameToDisplay().matchesT9(fixedText) ||
+                            getProperText(it.nickname, shouldNormalize).contains(fixedText, true) ||
+                            (phoneQuery != null && it.phoneNumbers.any { it.normalizedNumber.contains(phoneQuery, true) }) ||
+                            it.emails.any { it.value.contains(fixedText, true) } ||
+                            it.addresses.any { getProperText(it.value, shouldNormalize).contains(fixedText, true) } ||
+                            it.IMs.any { it.value.contains(fixedText, true) } ||
+                            getProperText(it.notes, shouldNormalize).contains(fixedText, true) ||
+                            getProperText(it.organization.company, shouldNormalize).contains(fixedText, true) ||
+                            getProperText(it.organization.jobPosition, shouldNormalize).contains(fixedText, true) ||
+                            it.websites.any { it.contains(fixedText, true) }
+                    }.toMutableList()
 
-            filtered.sortBy {
-                val nameToDisplay = it.getNameToDisplay()
-                !getProperText(nameToDisplay, shouldNormalize).startsWith(fixedText, true) && !nameToDisplay.contains(fixedText, true) &&
-                    !nameToDisplay.toT9().startsWith(fixedText)
-            }
+                    filtered.sortBy {
+                        val nameToDisplay = it.getNameToDisplay()
+                        !getProperText(nameToDisplay, shouldNormalize).startsWith(fixedText, true) && !nameToDisplay.contains(fixedText, true) &&
+                            !nameToDisplay.toT9().startsWith(fixedText)
+                    }
 
-            if (filtered.isEmpty() && this@MyViewPagerFragment is FavoritesFragment) {
-                if (innerBinding.fragmentPlaceholder.tag != AVOID_CHANGING_TEXT_TAG) {
-                    innerBinding.fragmentPlaceholder.text = activity?.getString(org.fossify.commons.R.string.no_contacts_found)
+                    owner.runOnUiThread {
+                        if (generation != searchVersion || owner.isDestroyed || owner.isFinishing ||
+                            activity !== owner || innerBinding.fragmentList.adapter !== adapter ||
+                            listState.query != fixedText || !isAttachedToWindow) return@runOnUiThread
+                        searchPending = false
+                        val activate = searchReadyAction.also { searchReadyAction = null }
+                        if (filtered.isEmpty()) innerBinding.fragmentPlaceholder.text =
+                            owner.getString(org.fossify.commons.R.string.no_contacts_found)
+                        showSearchResults(filtered.isNotEmpty())
+                        adapter.updateItems(filtered, fixedText.normalizeString())
+                        if (filtered.isNotEmpty()) activate?.invoke()
+                    }
                 }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                cancelSearchWork()
+                innerBinding.fragmentPlaceholder.text = owner.getString(R.string.contacts_search_try_again)
             }
-
-            showSearchResults(filtered.isNotEmpty())
-            adapter.updateItems(filtered, fixedText.normalizeString())
         } else if (adapter is GroupsAdapter) {
             val filtered = groupsIgnoringSearch.filter {
                 it.title.contains(fixedText, true)
@@ -350,6 +402,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     }
 
     fun onSearchClosed() {
+        cancelSearchWork()
         listState.closeSearch()
         if (innerBinding.fragmentList.adapter is ContactsAdapter) {
             (innerBinding.fragmentList.adapter as? ContactsAdapter)?.updateItems(contactsIgnoringSearch)
@@ -377,6 +430,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
 
     /** Focuses a list item, or the "add …" link when the tab is empty. */
     fun focusContent(position: Int = -1): Boolean {
+        if (searchPending) return false
         if (innerBinding.fragmentList.focusItem(position)) {
             return true
         }
