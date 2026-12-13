@@ -34,6 +34,8 @@ import com.shomer.contacts.dialogs.ChooseSocialDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.extensions.*
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.ReleaseKeyPress
+import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.pageStep
 import com.shomer.contacts.helpers.*
 import java.util.Locale
@@ -384,11 +386,19 @@ open class ViewContactActivity : ContactActivity() {
         }
     }
 
+    private val menuKeyPress = ReleaseKeyPress()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            menuKeyPress.cancel()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isBigPhotoShown = binding.contactPhotoBig.isVisible
         if (isMenuKey(event.keyCode)) {
             // open on key up, otherwise the popup gets the key up and stops reacting to keys
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && contact != null) {
+            if (menuKeyPress.handle(event, contact != null)) {
                 showMoreMenu()
             }
             return true
@@ -409,6 +419,7 @@ open class ViewContactActivity : ContactActivity() {
 
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CALL -> {
+                    if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return true
                     val number = getFocusedPhoneNumberView()
                     when {
                         number != null -> number.performClick()
@@ -419,6 +430,7 @@ open class ViewContactActivity : ContactActivity() {
                 }
 
                 KeyEvent.KEYCODE_POUND -> {
+                    if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return true
                     val number = getFocusedPhoneNumberView()?.tag as? String
                     when {
                         number != null -> launchSendSMSIntent(number)
@@ -1055,14 +1067,8 @@ open class ViewContactActivity : ContactActivity() {
                             flags = Intent.FLAG_ACTIVITY_CLEAR_TASK
                             try {
                                 startActivity(this)
-                            } catch (e: SecurityException) {
-                                handlePermission(PERMISSION_CALL_PHONE) { success ->
-                                    if (success) {
-                                        startActivity(this)
-                                    } else {
-                                        toast(org.fossify.commons.R.string.no_phone_call_permission)
-                                    }
-                                }
+                            } catch (_: SecurityException) {
+                                toast(org.fossify.commons.R.string.no_app_found)
                             } catch (e: ActivityNotFoundException) {
                                 toast(org.fossify.commons.R.string.no_app_found)
                             } catch (e: Exception) {

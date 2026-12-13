@@ -80,6 +80,7 @@ class GroupsAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.itemView.setTag(R.id.dpad_contact_binding, Any())
         val group = groups[position]
         holder.bindView(group, true, true) { itemView, layoutPosition ->
             setupView(itemView, group)
@@ -172,7 +173,7 @@ class GroupsAdapter(
                     if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     if (result.failed > 0) activity.toast(R.string.group_delete_incomplete)
                     finishActMode()
-                    (activity as? MainActivity)?.focusGroupAfterRefresh = ""
+                    (activity as? MainActivity)?.focusGroupAfterRefresh = Long.MIN_VALUE
                     refreshListener?.refreshContacts(TAB_GROUPS)
                 }
             }

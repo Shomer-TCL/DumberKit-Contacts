@@ -187,8 +187,10 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         val orderList = Converters().jsonToStringList(favoritesOrder)
         val map = orderList.withIndex().associate { it.value to it.index }
 
+        val unambiguousLegacyIds = contacts.groupingBy { it.id }.eachCount()
         return contacts.sortedBy { contact ->
-            map[contact.id.toString()]
+            val key = (if (contact.isPrivate()) "private:" else "system:") + contact.id
+            map[key] ?: (if (unambiguousLegacyIds[contact.id] == 1) map[contact.id.toString()] else null) ?: Int.MAX_VALUE
         }
     }
 

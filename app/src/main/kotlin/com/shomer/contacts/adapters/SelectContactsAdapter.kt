@@ -19,6 +19,7 @@ import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyAppCompatCheckbox
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.contacts.activities.SimpleActivity
+import com.shomer.contacts.R
 import com.shomer.contacts.databinding.ItemAddFavoriteWithNumberBinding
 import com.shomer.contacts.databinding.ItemAddFavoriteWithoutNumberBinding
 import com.shomer.contacts.extensions.config
@@ -55,6 +56,7 @@ class SelectContactsAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.itemView.setTag(R.id.dpad_contact_binding, Any())
         val contact = contacts[position]
         holder.bindView(contact)
     }

@@ -9,6 +9,7 @@ import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.contacts.R
 import com.shomer.contacts.helpers.moveFocusOnUpDown
+import com.shomer.contacts.helpers.ExportAccounts
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.FilterContactSourcesAdapter
 import com.shomer.contacts.databinding.DialogManageAutomaticBackupsBinding
@@ -85,7 +86,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                                     return@setOnClickListener
                                 }
 
-                                config.autoBackupContactSources = selectedSources.map { it.name }.toSet()
+                                config.autoBackupContactSources = selectedSources.map(ExportAccounts::key).toSet()
 
                                 ensureBackgroundThread {
                                     config.apply {
@@ -113,10 +114,6 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
             return
         }
 
-        if (selectedContactSources.isEmpty()) {
-            selectedContactSources = contactSources.map { it.name }.toSet()
-        }
-
         val contactSourcesWithCount = mutableListOf<ContactSource>()
         for (source in contactSources) {
             val count = contacts.count { it.source == source.name }
@@ -127,7 +124,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
         contactSources.addAll(contactSourcesWithCount)
 
         activity.runOnUiThread {
-            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedContactSources.toList())
+            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedContactSources.toList(), exactOnly = true)
         }
     }
 

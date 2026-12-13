@@ -32,7 +32,9 @@ class NoTouchWindowCallback(private val wrapped: Window.Callback, private val ac
     // dialog, without the activity getting the focus in between
     private val coverWhileUnfocused = object : Runnable {
         override fun run() {
-            if (!hasWindowFocus && !activity.isDestroyed) {
+            val resumed = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState
+                ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ?: true
+            if (!hasWindowFocus && !activity.isDestroyed && resumed) {
                 coverOtherWindows()
                 activity.window.decorView.postDelayed(this, COVER_INTERVAL_MS)
             }
@@ -53,7 +55,8 @@ class NoTouchWindowCallback(private val wrapped: Window.Callback, private val ac
 fun Activity.ignoreTouches() {
     applyTouchInputSetting()
     val callback = window.callback ?: return
-    if (callback !is NoTouchWindowCallback) {
+    if (window.decorView.getTag(R.id.dpad_no_touch_installed) != true) {
+        window.decorView.setTag(R.id.dpad_no_touch_installed, true)
         window.callback = NoTouchWindowCallback(callback, this)
     }
 }

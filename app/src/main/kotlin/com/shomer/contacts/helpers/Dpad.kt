@@ -118,8 +118,8 @@ fun RecyclerView.focusItem(
     }
 
     val alreadyLaidOut = findViewHolderForAdapterPosition(target)
-    if (!waitForLayout && alreadyLaidOut != null && canUseDpadList(visibleBounds = true)) {
-        alreadyLaidOut.itemView.requestFocusFromTouch()
+    if (!waitForLayout && hasWindowFocus() && alreadyLaidOut != null && canUseDpadList(visibleBounds = true) &&
+        alreadyLaidOut.itemView.requestFocusFromTouch()) {
         onFinished()
         return true
     }
@@ -270,7 +270,11 @@ fun View.moveFocusOnUpDown() {
             KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
             else -> return@setOnKeyListener false
         }
-        val next = view.focusSearch(direction) ?: if (direction == View.FOCUS_DOWN) view.focusSearch(View.FOCUS_FORWARD) else null
+        val next = view.focusSearch(direction) ?: if (direction == View.FOCUS_DOWN) {
+            (view.rootView as? android.view.ViewGroup)?.let { root ->
+                android.view.FocusFinder.getInstance().findNextFocus(root, view, View.FOCUS_FORWARD)
+            }
+        } else null
         if (next == null || next == view) {
             return@setOnKeyListener false
         }

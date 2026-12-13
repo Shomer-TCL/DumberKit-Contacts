@@ -31,7 +31,7 @@ import java.util.Locale
 internal class VcfImporter(private val context: Context) {
     fun read(file: File): List<VCard> = file.inputStream().use { Ezvcard.parse(it).all() }
 
-    fun insert(ezContact: VCard, targetContactSource: String): Boolean {
+    fun insert(ezContact: VCard, target: PinnedLocalAccount): ImportOutcome {
         val structuredName = ezContact.structuredName
         val prefix = structuredName?.prefixes?.firstOrNull() ?: ""
         val firstName = structuredName?.given ?: ""
@@ -39,7 +39,6 @@ internal class VcfImporter(private val context: Context) {
         val surname = structuredName?.family ?: ""
         val suffix = structuredName?.suffixes?.firstOrNull() ?: ""
         val nickname = ezContact.nickname?.values?.firstOrNull() ?: ""
-        var photoUri = ""
 
         val phoneNumbers = ArrayList<PhoneNumber>()
         ezContact.telephoneNumbers.forEach {
@@ -149,17 +148,13 @@ internal class VcfImporter(private val context: Context) {
         val starred = 0
         val contactId = 0
         val notes = ezContact.notes.firstOrNull()?.value ?: ""
-        val groups = getContactGroups(ezContact)
+        val groupNames = VCardFields.groups(ezContact.categories?.values.orEmpty())
         val company = ezContact.organization?.values?.firstOrNull() ?: ""
         val jobPosition = ezContact.titles?.firstOrNull()?.value ?: ""
         val organization = Organization(company, jobPosition)
         val websites = ArrayList(ezContact.urls.mapNotNull { it.value?.takeIf(String::isNotBlank) })
         val photoData = ezContact.photos.firstOrNull()?.data
         val photo = photoData?.let(::decodeContactPhoto)
-        val thumbnailUri = savePhoto(photo)
-        if (thumbnailUri.isNotEmpty()) {
-            photoUri = thumbnailUri
-        }
 
         val ringtone = null
 
@@ -191,18 +186,18 @@ internal class VcfImporter(private val context: Context) {
             surname = surname,
             suffix = suffix,
             nickname = nickname,
-            photoUri = photoUri,
+            photoUri = "",
             phoneNumbers = phoneNumbers,
             emails = emails,
             addresses = addresses,
             events = events,
-            source = targetContactSource,
+            source = target.name.orEmpty(),
             starred = starred,
             contactId = contactId,
-            thumbnailUri = thumbnailUri,
+            thumbnailUri = "",
             photo = photo,
             notes = notes,
-            groups = groups,
+            groups = arrayListOf(),
             organization = organization,
             websites = websites,
             IMs = IMs,
@@ -224,33 +219,21 @@ internal class VcfImporter(private val context: Context) {
             contact.mimetype = CommonDataKinds.Organization.CONTENT_ITEM_TYPE
         }
 
-        return ContactsHelper(context).insertContact(contact)
-    }
-
-    private fun getContactGroups(ezContact: VCard): ArrayList<Group> {
-        val groups = ArrayList<Group>()
-        if (ezContact.categories != null) {
-            val groupNames = ezContact.categories.values
-
-            if (groupNames != null) {
-                val storedGroups = ContactsHelper(context).getStoredGroupsSync()
-
-                VCardFields.groups(groupNames).forEach {
-                    val groupName = it
-                    val storedGroup = storedGroups.firstOrNull { it.title == groupName }
-
-                    if (storedGroup != null) {
-                        groups.add(storedGroup)
-                    } else {
-                        val newGroup = Group(null, groupName)
-                        val id = context.groupsDB.insertOrUpdate(newGroup)
-                        newGroup.id = id
-                        groups.add(newGroup)
-                    }
-                }
-            }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        java.security.DigestOutputStream(object : java.io.OutputStream() {
+            override fun write(value: Int) = Unit
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
+        }, digest).use { output ->
+            ezvcard.io.text.VCardWriter(output, ezvcard.VCardVersion.V4_0).use { it.write(ezContact) }
         }
-        return groups
+        val receipt = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+        return try {
+            PinnedContactImport(context, target).insert(contact, groupNames, receipt)
+        } catch (_: IllegalArgumentException) {
+            ImportOutcome.FAILED
+        } finally {
+            photo?.recycle()
+        }
     }
 
     private fun getPhoneNumberTypeId(type: String, subtype: String?) =
@@ -306,19 +289,6 @@ internal class VcfImporter(private val context: Context) {
         options.inJustDecodeBounds = false
         options.inSampleSize = sampleSize
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    }
-
-    private fun savePhoto(bitmap: Bitmap?): String {
-        if (bitmap == null) return ""
-        val file = context.getCachePhoto()
-        try {
-            val saved = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
-            if (saved) return context.getCachePhotoUri(file).toString()
-        } catch (_: Exception) {
-            // An unusable photo should not block the rest of the contact.
-        }
-        file.delete()
-        return ""
     }
 
 }

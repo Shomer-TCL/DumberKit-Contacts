@@ -8,7 +8,6 @@
     <uses-permission android:name="android.permission.WRITE_CONTACTS" />
     <uses-permission android:name="android.permission.GET_ACCOUNTS" />
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -34,6 +33,8 @@
     <queries>
         <package android:name="com.shomer.contacts.debug" />
         <package android:name="com.shomer.contacts" />
+        <package android:name="com.shomer.phone" />
+        <package android:name="com.shomer.phone.debug" />
 
         <!-- Required for loading contact accounts -->
         <intent>
@@ -43,7 +44,9 @@
 
     <application
         android:name=".App"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/no_app_backup"
+        android:dataExtractionRules="@xml/no_data_transfer"
         android:appCategory="social"
         android:icon="@mipmap/ic_launcher_red"
         android:label="@string/app_launcher_name"

@@ -23,6 +23,7 @@ import com.shomer.contacts.extensions.handleGenericContactClick
 import com.shomer.contacts.extensions.sendSmsToContact
 import com.shomer.contacts.extensions.viewContact
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.helpers.GROUP
@@ -90,10 +91,21 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         dpadCompactTopBar(binding.groupContactsAppbar, null)
     }
 
+    private var groupNavigation = 0L
+    private val menuKeyPress = ReleaseKeyPress()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            groupNavigation++
+            menuKeyPress.cancel()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) groupNavigation++
         // open the popup on key up, otherwise the popup receives the MENU key up and stops reacting to keys
         if (isMenuKey(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            if (menuKeyPress.handle(event)) {
                 showMoreMenu()
             }
             return true
@@ -179,6 +191,9 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         runOnUiThread {
             if (!::group.isInitialized || isFinishing || isDestroyed) return@runOnUiThread
             val request = refreshState.beginGroups()
+            val positionOwner = getFocusedContact()
+            val navigation = groupNavigation
+            val initial = !wasInit
             val groupId = group.id
             ContactsHelper(this).getContacts { contacts ->
                 val all = ArrayList(contacts)
@@ -192,7 +207,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
                     binding.groupContactsPlaceholder.beVisibleIf(members.isEmpty())
                     binding.groupContactsFastscroller.beVisibleIf(members.isNotEmpty())
                     updateContacts(ArrayList(members))
-                    focusContent()
+                    if (initial || positionOwner != null) focusContent(positionOwner, navigation)
                 }
             }
         }
@@ -258,15 +273,20 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     }
 
     /** The first contact, or the "Add contacts" link of an empty group, unless something in the list has the focus. */
-    private fun focusContent() {
+    private fun focusContent(anchor: Contact? = null, navigation: Long = groupNavigation) {
         binding.groupContactsList.post {
-            if (binding.groupContactsList.focusedAdapterPosition() >= 0) {
-                return@post
-            }
-            if (groupContacts.isEmpty()) {
-                binding.groupContactsPlaceholder2.requestFocus()
-            } else {
-                binding.groupContactsList.focusItem(0)
+            if (navigation != groupNavigation || !hasWindowFocus() || isDestroyed || isFinishing) return@post
+            if (anchor != null) {
+                val adapter = binding.groupContactsList.adapter as? ContactsAdapter
+                val index = adapter?.contactItems?.indexOfFirst {
+                    it.id == anchor.id && it.isPrivate() == anchor.isPrivate()
+                } ?: -1
+                if (index >= 0) binding.groupContactsList.focusItem(index)
+                else if (groupContacts.isEmpty()) binding.groupContactsPlaceholder2.requestFocus()
+                else binding.groupContactsAppbar.requestFocusFromTouch()
+            } else if (binding.groupContactsList.focusedAdapterPosition() < 0) {
+                if (groupContacts.isEmpty()) binding.groupContactsPlaceholder2.requestFocus()
+                else binding.groupContactsList.focusItem(0)
             }
         }
     }

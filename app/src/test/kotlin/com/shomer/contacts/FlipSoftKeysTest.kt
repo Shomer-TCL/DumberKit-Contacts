@@ -66,9 +66,9 @@ class FlipSoftKeysTest {
     @Test fun newContact() = shot(open(EditContactActivity::class.java), "new-contact")
 
     // AFTER-ONLY
-    private fun key(a: Activity, action: Int, code: Int) {
+    private fun key(a: Activity, action: Int, code: Int, down: Long, repeat: Int = 0) {
         val t = SystemClock.uptimeMillis()
-        a.window.callback.dispatchKeyEvent(KeyEvent(t, t, action, code, 0))
+        a.window.callback.dispatchKeyEvent(KeyEvent(down, t, action, code, repeat))
     }
 
     @Test fun menuLabelOnlyWhereLeftKeyOpensMenu() {
@@ -78,9 +78,13 @@ class FlipSoftKeysTest {
 
     @Test fun rightSoftKeyGoesBack() {
         val a = open(SettingsActivity::class.java)
-        key(a, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SOFT_RIGHT)
+        val pressedAt = SystemClock.uptimeMillis()
+        key(a, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SOFT_RIGHT, pressedAt)
+        assertTrue("an orphan release must not go Back", !a.isFinishing)
+        key(a, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SOFT_RIGHT, pressedAt)
+        key(a, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SOFT_RIGHT, pressedAt, repeat = 1)
         assertTrue("not on key down", !a.isFinishing)
-        key(a, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SOFT_RIGHT)
+        key(a, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SOFT_RIGHT, pressedAt)
         assertTrue("finished on key up", a.isFinishing)
     }
 

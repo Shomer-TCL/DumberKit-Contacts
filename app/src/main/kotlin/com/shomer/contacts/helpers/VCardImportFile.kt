@@ -25,6 +25,7 @@ internal fun <T> withStagedVCard(
             staged.outputStream().buffered().use { output ->
                 val buffer = ByteArray(8192)
                 while (true) {
+                    if (Thread.currentThread().isInterrupted) throw IOException("Import preparation canceled")
                     val count = source.read(buffer)
                     if (count < 0) break
                     if (count == 0) throw IOException("vCard stream made no progress")
@@ -36,6 +37,7 @@ internal fun <T> withStagedVCard(
             }
         }
         framing.finish()
+        if (Thread.currentThread().isInterrupted) throw IOException("Import preparation canceled")
         return useFile(staged)
     } finally {
         staged.delete()

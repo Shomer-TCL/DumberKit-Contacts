@@ -11,9 +11,10 @@ class ContactExportPrivacyTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun appReadsOwnContactsButExternalSharingRequiresOptIn() {
-        assertTrue(PrivateContactVisibility.allowsRead(10, 10, false))
-        assertFalse(PrivateContactVisibility.allowsRead(11, 10, false))
-        assertTrue(PrivateContactVisibility.allowsRead(11, 10, true))
+        assertTrue(PrivateContactVisibility.allowsRead(10, 10, false, false))
+        assertFalse(PrivateContactVisibility.allowsRead(11, 10, false, true))
+        assertTrue(PrivateContactVisibility.allowsRead(11, 10, true, true))
+        assertFalse(PrivateContactVisibility.allowsRead(11, 10, true, false))
     }
 
     @Test fun pickerRecreationRestoresTheExactFiltersAndResultIsConsumedOnce() {

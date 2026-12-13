@@ -30,7 +30,7 @@ starts on the **Ab** button in the top bar, one press of ↓ takes you to the fi
 | **← / →** | Switch between Contacts, Favorites and Groups; each tab starts on its first item |
 | **OK** | Open the contact |
 | **Hold OK** | Send SMS, add to or remove from favorites, edit, share, delete |
-| **Call** (green key) | Call the selected contact |
+| **Call** (green key) | Open Phone with the selected number |
 | **#** | Send an SMS to the selected contact |
 | **\*** | Jump to a letter (same as the *Ab* button) |
 | **0–9** | Search: opens the search with that digit; digits match names by T9 (2 = ABC … 9 = WXYZ, 0 = space, Hebrew letters on the Israeli keypad layout) and phone numbers |
@@ -58,8 +58,8 @@ icons and the contact's storage is shown at the bottom.
 | Key | What it does |
 | --- | --- |
 | **↑ / ↓** | Move through the numbers and the actions |
-| **OK** | Call the selected number, or run the selected action |
-| **Call** | Call the selected number |
+| **OK** | Open Phone with the selected number, or run the selected action |
+| **Call** | Open Phone with the selected number |
 | **#** | Send an SMS to the selected number |
 | **Menu** | Edit, share, delete, open with another app, choose which fields are shown |
 
@@ -154,3 +154,11 @@ changes and the libraries the app uses.
 - [DumberKit: Contacts](https://github.com/lbockaj/DumberKit-Contacts) by Lukas (lbockaj) (GPL-3.0): the rework for
   keypad phones.
 - Modified for the Shomer ROM by Shomer in 2026.
+
+### Backup and Phone privacy
+
+Exports use ordinary plaintext vCards. Choose the exact accounts and a destination folder. Large exports are split into individually restorable numbered vCards; import the parts in order. Each part fits the 8 MiB / 2,000-card limits. After upgrading, reselect the accounts for automatic backup; old name-only approvals do not carry forward. Backups do not replace existing names. Android app-data backup and device-transfer extraction are disabled separately from these user-approved vCards.
+
+Imports are pinned to the exact Android local account. If the destination changes, the import stops instead of redirecting to an account that may sync. The copy phase can be canceled without writing contacts, and times out if the provider stalls. Reimporting a card recorded by the new importer skips its existing receipt; previously imported contacts without receipts are not guessed or merged.
+
+Private contacts stay private by default. The optional access switch only admits a matching, same-signed Shomer Phone with Contacts permission; enable it again after upgrading if wanted. Contacts sends call destinations to the Android dialer for preview; Phone owns calling confirmation and line selection.

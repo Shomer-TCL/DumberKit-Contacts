@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.CancellationSignal
+import com.shomer.contacts.helpers.ImportPhase
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -19,7 +21,7 @@ import java.io.InputStream
 /** No source data is read until the user confirms. */
 class ImportContactsDialog(
     private val activity: SimpleActivity,
-    openInput: () -> InputStream?,
+    openInput: (CancellationSignal) -> InputStream?,
     private val callback: (refreshView: Boolean) -> Unit,
 ) {
     init {
@@ -52,6 +54,10 @@ internal fun showVCardImportStatus(
         .setTitle(R.string.vcard_import_title)
         .setMessage(R.string.vcard_import_reading)
         .setPositiveButton(android.R.string.ok, null)
+        .setNegativeButton(R.string.contacts_import_cancel_preparation) { _, _ ->
+            jobs.current()?.takeIf { it.phase == ImportPhase.PREPARING && (jobId == null || it.id == jobId) }
+                ?.let { jobs.cancelPreparation(it.id) }
+        }
         .apply {
             if (importAnother != null) setNeutralButton(R.string.vcard_import_another) { _, _ -> importAnother() }
         }
@@ -65,6 +71,8 @@ internal fun showVCardImportStatus(
         val visible = status?.takeIf { jobId == null || it.id == jobId }
         dialog.setMessage(visible?.describe(activity) ?: activity.getString(R.string.vcard_import_reading))
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = visible?.active == false
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.visibility =
+            if (visible?.phase == ImportPhase.PREPARING) android.view.View.VISIBLE else android.view.View.GONE
     }
     dialog.setOnDismissListener {
         jobs.updates.removeObserver(observer)

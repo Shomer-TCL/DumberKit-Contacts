@@ -28,6 +28,15 @@ class ContactsSecondPassTest {
         assertNull(ContactPickerPolicy.fieldType(null, "vnd.android.cursor.dir/contact"))
     }
 
+    @Test fun unsupportedOrMismatchedPickerNeverBecomesAWholeContactGrant() {
+        assertEquals(Phone.CONTENT_ITEM_TYPE, ContactPickerPolicy.fieldType(null, Phone.CONTENT_ITEM_TYPE))
+        assertTrue(ContactPickerPolicy.supports(Phone.CONTENT_URI, Phone.CONTENT_ITEM_TYPE))
+        assertTrue(ContactPickerPolicy.supports(null, "vnd.android.cursor.dir/contact"))
+        assertFalse(ContactPickerPolicy.supports(Phone.CONTENT_URI, Email.CONTENT_TYPE))
+        assertFalse(ContactPickerPolicy.supports(android.net.Uri.parse("content://untrusted/contacts"), "vnd.android.cursor.dir/contact"))
+        assertFalse(ContactPickerPolicy.supports(null, "text/plain"))
+    }
+
     @Test fun pickingNeverReturnsPrivateOrWrongFieldContactsButEditingStillCan() {
         assertFalse(ContactPickerPolicy.canShow(true, true, null, true, true))
         assertFalse(ContactPickerPolicy.canShow(true, false, Phone.CONTENT_ITEM_TYPE, false, true))

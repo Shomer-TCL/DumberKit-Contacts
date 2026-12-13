@@ -42,6 +42,7 @@ import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.dpad.isOk
 import com.shomer.contacts.dpad.ContactPress
 import com.shomer.contacts.dpad.isFreshContactPress
@@ -82,25 +83,52 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private var focusTopBarOnStart = true
 
     /** Title of a group just created on the Groups tab, focused once the list is reloaded ("" = just the list). */
-    var focusGroupAfterRefresh: String? = null
+    var focusGroupAfterRefresh: Long? = null
 
     /**
      * After creating or deleting a group: the group list is loaded on its own, a bit after the contacts, so the focus
      * goes to the new group (or back into the list / onto "Create group") only once it's there, not to the top bar.
      */
     fun focusPendingGroup() {
-        val title = focusGroupAfterRefresh ?: return
+        val id = focusGroupAfterRefresh ?: return
         focusGroupAfterRefresh = null
         val fragment = findViewById<GroupsFragment>(R.id.groups_fragment) ?: return
         val request = focusNavigation
         fragment.post {
             if (request != focusNavigation || getCurrentFragment() !== fragment || !hasWindowFocus()) return@post
             val currentGroups = (fragment.getListView().adapter as? com.shomer.contacts.adapters.GroupsAdapter)?.groups.orEmpty()
-            val position = currentGroups.indexOfFirst { it.title == title }
+            val position = currentGroups.indexOfFirst { it.id == id }
             fragment.focusContent(position)
         }
     }
-    private var pausedListPosition = -1
+    private data class ListAnchor(val tab: Int, val contactId: Int? = null, val privateContact: Boolean = false,
+        val groupId: Long? = null)
+    private var pausedAnchor: ListAnchor? = null
+
+    private fun focusedListAnchor(): ListAnchor? {
+        val fragment = getCurrentFragment() ?: return null
+        val list = fragment.getListView()
+        val position = list.focusedAdapterPosition().takeIf { it >= 0 } ?: return null
+        val tab = binding.viewPager.currentItem
+        return if (fragment is GroupsFragment) {
+            val group = (list.adapter as? com.shomer.contacts.adapters.GroupsAdapter)?.groups?.getOrNull(position)
+            group?.id?.let { ListAnchor(tab, groupId = it) }
+        } else {
+            val contact = (list.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.getOrNull(position)
+            contact?.let { ListAnchor(tab, contactId = it.id, privateContact = it.isPrivate()) }
+        }
+    }
+
+    private fun positionForAnchor(anchor: ListAnchor): Int {
+        if (binding.viewPager.currentItem != anchor.tab) return -1
+        return when (val adapter = getCurrentFragment()?.getListView()?.adapter) {
+            is com.shomer.contacts.adapters.GroupsAdapter -> adapter.groups.indexOfFirst { it.id == anchor.groupId }
+            is com.shomer.contacts.adapters.ContactsAdapter -> adapter.contactItems.indexOfFirst {
+                it.id == anchor.contactId && it.isPrivate() == anchor.privateContact
+            }
+            else -> -1
+        }
+    }
     private var allowLeavingList = false
     private var focusNavigation = 0L
     private var searchKeyboardGeneration = 0L
@@ -241,7 +269,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         super.onPause()
         storeStateVariables()
         config.lastUsedViewPagerPage = binding.viewPager.currentItem
-        pausedListPosition = getCurrentFragment()?.getListView()?.focusedAdapterPosition() ?: -1
+        pausedAnchor = focusedListAnchor()
     }
 
     override fun onDestroy() {
@@ -612,6 +640,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         return false
     }
 
+    private val menuKeyPress = ReleaseKeyPress()
+    private val lettersKeyPress = ReleaseKeyPress()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            menuKeyPress.cancel()
+            lettersKeyPress.cancel()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val fresh = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
         if (fresh) cancelDeferredFocus()
@@ -641,17 +679,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops
         // reacting to keys
         if (isMenuKey(event.keyCode)) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            if (menuKeyPress.handle(event)) {
                 showMoreMenu()
             }
             return true
         }
 
-        if (event.keyCode == KeyEvent.KEYCODE_STAR && currentFocus !is EditText && getCurrentFragment() !is GroupsFragment) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                showLetterDialog()
-            }
-            return true
+        if (event.keyCode == KeyEvent.KEYCODE_STAR) {
+            val canJump = currentFocus !is EditText && getCurrentFragment() !is GroupsFragment
+            if (lettersKeyPress.handle(event, canJump)) showLetterDialog()
+            if (canJump) return true
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && handleKeyDown(event)) {
@@ -1048,10 +1085,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             binding.viewPager.currentItem = getDefaultTab()
         }
 
-        val focusedPosition = getCurrentFragment()?.getListView()?.focusedAdapterPosition()?.takeIf { it >= 0 } ?: pausedListPosition
-        val restoreFocus = pausedListPosition >= 0
+        val anchor = pausedAnchor ?: focusedListAnchor()
+        val restoreFocus = pausedAnchor != null
         val focusRequest = focusNavigation
-        pausedListPosition = -1
+        pausedAnchor = null
         contactsChanged = false
         ContactsChanges.pending = false
         ensureBackgroundThread {
@@ -1061,10 +1098,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 runOnUiThread {
                     val pending = refreshQueue.complete()
                     if (pending != 0) {
-                        if (restoreFocus && focusRequest == focusNavigation && pausedListPosition < 0) pausedListPosition = focusedPosition
+                        if (restoreFocus && focusRequest == focusNavigation && pausedAnchor == null) pausedAnchor = anchor
                         requestContactRefresh(refreshTabsMask or pending)
                     } else {
-                        showContacts(contacts, visibleSources, refreshTabsMask, focusedPosition, restoreFocus, focusRequest)
+                        showContacts(contacts, visibleSources, refreshTabsMask, anchor, restoreFocus, focusRequest)
                     }
                 }
             }
@@ -1075,7 +1112,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         contacts: ArrayList<Contact>,
         visibleSources: List<String>,
         refreshTabsMask: Int,
-        focusedPosition: Int,
+        anchor: ListAnchor?,
         restoreFocus: Boolean,
         focusRequest: Long
     ) {
@@ -1126,9 +1163,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                             focusTopBar()
                         }
                     } else if (restoreFocus || focused == null || !focused.isAttachedToWindow || focused == binding.viewPager) {
-                        if (!focusCurrentList(focusedPosition) && !isSearchOpen) {
-                            focusTopBar()
-                        }
+                        val position = anchor?.let(::positionForAnchor) ?: 0
+                        if ((position < 0 || !focusCurrentList(position)) && !isSearchOpen) focusTopBar()
                     }
                 }
             }

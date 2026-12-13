@@ -11,10 +11,25 @@ internal object ContactPickerPolicy {
 
     fun tabs(configured: Int) = listOfNotNull(TAB_CONTACTS, TAB_FAVORITES.takeIf { configured and it != 0 })
 
+    private val phoneTypes = setOf(Phone.CONTENT_TYPE, Phone.CONTENT_ITEM_TYPE,
+        "vnd.android.cursor.dir/phone", "vnd.android.cursor.item/phone")
+    private val emailTypes = setOf(Email.CONTENT_TYPE, Email.CONTENT_ITEM_TYPE)
+    private val contactTypes = setOf("vnd.android.cursor.dir/contact", "vnd.android.cursor.dir/person",
+        "vnd.android.cursor.item/contact", "vnd.android.cursor.item/person")
+
     fun fieldType(uri: Uri?, mime: String?): String? = when {
-        uri == Email.CONTENT_URI || mime == Email.CONTENT_TYPE -> Email.CONTENT_ITEM_TYPE
-        uri == Phone.CONTENT_URI || mime == Phone.CONTENT_TYPE || mime == "vnd.android.cursor.dir/phone" -> Phone.CONTENT_ITEM_TYPE
+        uri == Email.CONTENT_URI || mime in emailTypes -> Email.CONTENT_ITEM_TYPE
+        uri == Phone.CONTENT_URI || mime in phoneTypes -> Phone.CONTENT_ITEM_TYPE
         else -> null
+    }
+
+    fun supports(uri: Uri?, mime: String?): Boolean {
+        val kindFromUri = fieldType(uri, null)
+        val kindFromMime = fieldType(null, mime)
+        if (uri != null && kindFromUri == null && uri != android.provider.ContactsContract.Contacts.CONTENT_URI &&
+            uri.toString() != "content://contacts/people") return false
+        if (mime != null && mime !in contactTypes && kindFromMime == null) return false
+        return kindFromUri == null || kindFromMime == null || kindFromUri == kindFromMime
     }
 
     fun canShow(picking: Boolean, privateContact: Boolean, fieldType: String?, hasPhone: Boolean, hasEmail: Boolean): Boolean =

@@ -52,6 +52,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private lateinit var visibleTabs: List<Int>
     private val refreshQueue = RefreshQueue()
     private var isResolvingSelection = false
+    private var pickerGeneration = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +65,12 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
         visibleTabs = ContactPickerPolicy.tabs(config.showTabs)
         if (isSelectContactIntent) {
+            if (!ContactPickerPolicy.supports(intent.data, intent.type)) {
+                setResult(RESULT_CANCELED)
+                toast(R.string.picker_contact_unavailable)
+                finish()
+                return
+            }
             specialMimeType = ContactPickerPolicy.fieldType(intent.data, intent.type)
         }
 
@@ -353,6 +360,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
 
         isResolvingSelection = true
+        val request = ++pickerGeneration
         ensureBackgroundThread {
             val rows = runCatching {
                 val projection = arrayOf(ContactsContract.Data._ID, ContactsContract.Data.DATA1)
@@ -368,25 +376,48 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                 }.orEmpty()
             }.getOrDefault(emptyList())
             runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (isDestroyed || isFinishing || pickerGeneration != request) return@runOnUiThread
                 when (rows.size) {
                     0 -> {
                         isResolvingSelection = false
                         toast(R.string.picker_contact_unavailable)
                     }
-                    1 -> returnPickedField(rows.single())
-                    else -> AlertDialog.Builder(this)
-                        .setTitle(R.string.select_contact_detail)
-                        .setItems(rows.map { it.value }.toTypedArray()) { _, index -> returnPickedField(rows[index]) }
-                        .setNegativeButton(org.fossify.commons.R.string.cancel, null)
-                        .show().setOnDismissListener { isResolvingSelection = false }
+                    1 -> returnPickedField(rows.single(), contact.id, mime)
+                    else -> {
+                        var chosen = false
+                        AlertDialog.Builder(this)
+                            .setTitle(R.string.select_contact_detail)
+                            .setItems(rows.map { it.value }.toTypedArray()) { _, index ->
+                                chosen = true
+                                returnPickedField(rows[index], contact.id, mime)
+                            }
+                            .setNegativeButton(org.fossify.commons.R.string.cancel, null)
+                            .show().setOnDismissListener { if (!chosen) isResolvingSelection = false }
+                    }
                 }
             }
         }
     }
 
-    private fun returnPickedField(field: ContactPickerPolicy.Field) =
-        returnPickedUri(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, field.id))
+    private fun returnPickedField(field: ContactPickerPolicy.Field, rawId: Int, mime: String) {
+        isResolvingSelection = true
+        val request = ++pickerGeneration
+        val uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, field.id)
+        ensureBackgroundThread {
+            val same = runCatching {
+                contentResolver.query(uri, arrayOf(ContactsContract.Data.RAW_CONTACT_ID,
+                    ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1), null, null, null)?.use { row ->
+                    row.moveToFirst() && row.getInt(0) == rawId && row.getString(1) == mime && row.getString(2) == field.value
+                } == true
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (pickerGeneration != request || isDestroyed || isFinishing) return@runOnUiThread
+                isResolvingSelection = false
+                if (same && hasPermission(PERMISSION_READ_CONTACTS)) returnPickedUri(uri)
+                else toast(R.string.picker_contact_unavailable)
+            }
+        }
+    }
 
     private fun returnPickedUri(uri: Uri) {
         setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))

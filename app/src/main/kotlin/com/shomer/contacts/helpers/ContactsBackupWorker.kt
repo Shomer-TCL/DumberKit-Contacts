@@ -37,59 +37,39 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         val filenamePattern = config.autoBackupFilename
         val filename = AutomaticBackupPlan.filename(filenamePattern, DateTime.now())
 
-        if (sources.isEmpty() || folderPath.isBlank() || filename == null ||
+        if (sources.isEmpty()) return@withContext Result.success() // Legacy name-only selection needs approval again.
+        if (folderPath.isBlank() || filename == null ||
             !app.hasPermission(PERMISSION_READ_CONTACTS)) return@withContext failed()
 
-        var stage: File? = null
+        var parts = emptyList<BackupPart>()
         try {
-            val contacts = withTimeoutOrNull(COLLECT_TIMEOUT_MS) { collectContacts(app, sources) }
+            val contacts = withTimeoutOrNull(COLLECT_TIMEOUT_MS) { collectContacts(app) }
                 ?: return@withContext failed()
-            if (contacts.isEmpty()) return@withContext Result.success() // Nothing saved; don't advance timestamp.
+            val selection = ExportAccounts.filter(app, contacts, sources)
+            if (selection.isEmpty()) return@withContext Result.success()
             if (!destinationStillCurrent(app, folderPath, filenamePattern, sources)) return@withContext Result.success()
-            val temporary = File.createTempFile("contacts-backup-", ".vcf", app.cacheDir)
-            stage = temporary
-            val exported = withTimeoutOrNull(EXPORT_TIMEOUT_MS) { stageExport(app, temporary, contacts) }
-            if (exported != VcfExporter.ExportResult.EXPORT_OK) return@withContext failed()
-            ensureActive()
-            if (!destinationStillCurrent(app, folderPath, filenamePattern, sources)) return@withContext Result.success()
-
             val folder = File(folderPath)
             val path = File(folder, filename).absolutePath
-            if (app.hasProperStoredFirstParentUri(path)) {
-                val name = AutomaticBackupPlan.nextDocumentName(filename) {
-                    app.getDoesFilePathExist(File(folder, it).absolutePath)
-                }
-                val parent = app.createDocumentUriUsingFirstParentTreeUri(folder.absolutePath)
-                val resolver = app.contentResolver
-                val uri = DocumentsContract.createDocument(resolver, parent, "text/x-vcard", name)
-                    ?: throw IOException("Backup document was not created")
-                var published = false
-                try {
-                    val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot open backup document")
-                    output.use { stream -> temporary.inputStream().use { input -> input.copyTo(stream) } }
-                    ensureActive()
-                    if (!destinationStillCurrent(app, folderPath, filenamePattern, sources)) return@withContext Result.success()
-                    published = true
-                } finally {
-                    if (!published) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
-                }
-            } else {
-                AutomaticBackupPlan.publishLocal(folder, filename) { pending ->
-                    temporary.copyTo(pending, overwrite = true)
-                    ensureActive()
-                    if (!destinationStillCurrent(app, folderPath, filenamePattern, sources)) {
-                        throw CancellationException("Backup destination changed")
-                    }
-                }
+            val parent = if (app.hasProperStoredFirstParentUri(path))
+                app.createDocumentUriUsingFirstParentTreeUri(folder.absolutePath) else null
+            val occupied = if (parent != null) ContactBackupParts.existingNames(app, parent)
+                else folder.list()?.toSet().orEmpty()
+            parts = ContactBackupParts.stage(app, filename, selection) { it in occupied }
+            val allowed = {
+                ensureActive()
+                app.hasPermission(PERMISSION_READ_CONTACTS) && destinationStillCurrent(app, folderPath, filenamePattern, sources)
             }
+            if (parent != null) ContactBackupParts.writeTree(app, parent, parts, allowed)
+            else ContactBackupParts.writeLocal(folder, parts, allowed)
             config.lastAutoBackupTime = DateTime.now().millis
+            config.automaticBackupProblem = false
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             failed()
         } finally {
-            stage?.delete()
+            parts.forEach { it.file.delete() }
         }
     }
 
@@ -100,37 +80,22 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         }
 
     private fun failed(): Result {
-        applicationContext.toast(org.fossify.commons.R.string.exporting_failed)
+        applicationContext.config.automaticBackupProblem = true
         return Result.failure()
     }
 
-    private suspend fun collectContacts(app: Context, sources: Set<String>): ArrayList<Contact> =
+    private suspend fun collectContacts(app: Context): ArrayList<Contact> =
         suspendCancellableCoroutine { continuation ->
             val delivered = AtomicBoolean(false)
-            ContactsHelper(app).getContactsToExport(selectedContactSources = sources) { contacts ->
+            ContactsHelper(app).getContacts(true, false, hashSetOf()) { contacts ->
                 if (delivered.compareAndSet(false, true) && continuation.isActive) {
                     continuation.resume(ArrayList(contacts))
                 }
             }
         }
 
-    private suspend fun stageExport(app: Context, path: File, contacts: ArrayList<Contact>): VcfExporter.ExportResult =
-        suspendCancellableCoroutine { continuation ->
-            val delivered = AtomicBoolean(false)
-            val stream = path.outputStream()
-            try {
-                VcfExporter().exportContacts(app, stream, contacts, false) {
-                    if (delivered.compareAndSet(false, true) && continuation.isActive) continuation.resume(it)
-                }
-            } catch (e: Exception) {
-                runCatching { stream.close() }
-                if (delivered.compareAndSet(false, true) && continuation.isActive) continuation.resumeWithException(e)
-            }
-        }
-
     internal companion object {
         const val WORK_NAME = "contacts-automatic-backup"
         private const val COLLECT_TIMEOUT_MS = 45_000L
-        private const val EXPORT_TIMEOUT_MS = 180_000L
     }
 }

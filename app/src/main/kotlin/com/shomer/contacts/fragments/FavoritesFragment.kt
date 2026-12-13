@@ -174,7 +174,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
 
     private fun saveCustomOrderToPrefs(items: List<Contact>) {
         activity?.apply {
-            val orderIds = items.map { it.id }
+            val orderIds = items.map { (if (it.isPrivate()) "private:" else "system:") + it.id }
             val orderGsonString = Gson().toJson(orderIds)
             config.favoritesContactsOrder = orderGsonString
         }

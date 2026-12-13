@@ -50,16 +50,19 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
             ) {
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
-            val source = phoneContactSource(applicationContext)
+            val target = status.target?.takeIf { it == PinnedLocalAccount.device(applicationContext) }
+                ?: return finish(status.copy(phase = ImportPhase.CANNOT_START))
             status = status.copy(phase = ImportPhase.WRITING, total = contacts.size)
             jobs.save(status)
             var lastUpdate = 0L
             for (index in status.checkpoint.next until contacts.size) {
                 if (isStopped) return Result.retry()
+                if (PinnedLocalAccount.device(applicationContext) != target)
+                    return finish(status.copy(phase = ImportPhase.CANNOT_START))
                 status = status.copy(checkpoint = status.checkpoint.begin())
                 jobs.save(status, publish = false)
                 val outcome = try {
-                    if (importer.insert(contacts[index], source)) ImportOutcome.IMPORTED else ImportOutcome.FAILED
+                    importer.insert(contacts[index], target)
                 } catch (_: Exception) {
                     ImportOutcome.UNCERTAIN
                 }
@@ -92,7 +95,7 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
         jobs.save(status)
         jobs.file(status.id).delete()
         runCatching { notifications.notify(RESULT_ID, notification(status)) }
-        return if (status.phase == ImportPhase.DONE && status.checkpoint.imported > 0) Result.success() else Result.failure()
+        return if (status.phase == ImportPhase.DONE && status.checkpoint.imported + status.checkpoint.duplicates > 0) Result.success() else Result.failure()
     }
 
     private fun notification(status: ImportStatus): Notification {
@@ -116,12 +119,6 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
                 if (status.active) setProgress(status.total, status.checkpoint.next, status.total == 0)
             }
             .build()
-    }
-
-    private fun phoneContactSource(context: Context): String {
-        val sources = ContactsHelper(context).getDeviceContactSources()
-        return (sources.firstOrNull { it.name.isNotEmpty() && it.name.equals("phone", true) }
-            ?: sources.firstOrNull { it.type.contains("localphone", true) || it.type.contains("local.phone", true) })?.name ?: ""
     }
 
     private companion object {

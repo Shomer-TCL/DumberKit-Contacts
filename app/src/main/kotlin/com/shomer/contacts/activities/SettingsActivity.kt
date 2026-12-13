@@ -28,8 +28,13 @@ import com.shomer.contacts.helpers.PendingExportSources
 import com.shomer.contacts.helpers.VcfExporter
 import com.shomer.contacts.helpers.VCardImportJobs
 import com.shomer.contacts.dialogs.showVCardImportStatus
-import java.io.OutputStream
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.shomer.contacts.helpers.ContactBackupParts
+import com.shomer.contacts.helpers.ExportAccounts
+import com.shomer.contacts.helpers.BackupPart
 import java.util.Locale
+import java.io.File
 import kotlin.system.exitProcess
 
 class SettingsActivity : SimpleActivity() {
@@ -37,16 +42,19 @@ class SettingsActivity : SimpleActivity() {
         const val SHOW_VCARD_IMPORT = "show_vcard_import"
         private const val PICK_IMPORT_SOURCE_INTENT = 1
         private const val PICK_EXPORT_FILE_INTENT = 2
-        private const val PENDING_EXPORT_SOURCES = "pending_export_sources"
+        private const val PENDING_EXPORT_SOURCES = "approved_export_sources_v2"
+        private const val PENDING_EXPORT_NAME = "approved_export_name_v2"
     }
 
     private val binding by viewBinding(ActivitySettingsBinding::inflate)
 
     private val pendingExportSources = PendingExportSources()
+    private var pendingExportName: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingExportSources.restore(savedInstanceState?.getStringArrayList(PENDING_EXPORT_SOURCES))
+        pendingExportName = savedInstanceState?.getString(PENDING_EXPORT_NAME)
         setContentView(binding.root)
         // the bottom inset shrinks the scroll view instead of padding it: Android's NestedScrollView ignores its padding when
         // it scrolls to the focused row, the last row ended up under the navigation bar
@@ -363,11 +371,19 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupManageAutomaticBackups() {
+        val label = when {
+            config.autoBackupContactSources.isEmpty() -> R.string.contacts_backup_reselect_accounts
+            config.automaticBackupProblem -> R.string.contacts_backup_retry_settings
+            else -> org.fossify.commons.R.string.manage_automatic_backups
+        }
+        binding.settingsManageAutomaticBackups.setText(label)
         binding.settingsManageAutomaticBackupsHolder.beVisibleIf(isRPlus() && config.autoBackup)
         binding.settingsManageAutomaticBackupsHolder.setOnClickListener {
             ManageAutoBackupsDialog(
                 activity = this,
                 onSuccess = {
+                    config.automaticBackupProblem = false
+                    setupManageAutomaticBackups()
                     scheduleNextAutomaticBackup()
                 }
             )
@@ -434,69 +450,49 @@ class SettingsActivity : SimpleActivity() {
             return
         }
         if (isQPlus()) {
-            ExportContactsDialog(this, config.lastExportPath, true) { file, ignoredContactSources ->
-                pendingExportSources.remember(ignoredContactSources)
-
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    type = "text/x-vcard"
-                    putExtra(Intent.EXTRA_TITLE, file.name)
-                    addCategory(Intent.CATEGORY_OPENABLE)
-
-                    try {
-                        startActivityForResult(this, PICK_EXPORT_FILE_INTENT)
-                    } catch (e: ActivityNotFoundException) {
-                        pendingExportSources.take()
-                        toast(org.fossify.commons.R.string.no_app_found, Toast.LENGTH_LONG)
-                    } catch (e: Exception) {
-                        pendingExportSources.take()
-                        showErrorToast(e)
-                    }
+            ExportContactsDialog(this, config.lastExportPath, true) { file, approved ->
+                pendingExportSources.remember(approved)
+                pendingExportName = file.name
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_EXPORT_FILE_INTENT)
+                } catch (_: Exception) {
+                    pendingExportSources.take()
+                    pendingExportName = null
+                    toast(org.fossify.commons.R.string.no_app_found)
                 }
             }
         } else {
-            handlePermission(PERMISSION_WRITE_STORAGE) {
-                if (it) {
-                    ExportContactsDialog(this, config.lastExportPath, false) { file, ignoredContactSources ->
-                        getFileOutputStream(file.toFileDirItem(this), true) {
-                            val stream = it
-                            exportContactsTo(ignoredContactSources, onEmpty = { runCatching { stream?.close() } }) { stream }
-                        }
-                    }
+            handlePermission(PERMISSION_WRITE_STORAGE) { granted ->
+                if (granted) ExportContactsDialog(this, config.lastExportPath, false) { file, approved ->
+                    exportContactsTo(approved, file.name, folder = file.parentFile)
                 }
             }
         }
     }
 
-    private fun exportContactsTo(
-        ignoredContactSources: HashSet<String>,
-        onEmpty: () -> Unit = {},
-        openOutputStream: () -> OutputStream?
-    ) {
-        ContactsHelper(this).getContacts(true, false, ignoredContactSources) { contacts ->
-            if (contacts.isEmpty()) {
-                onEmpty()
-                toast(org.fossify.commons.R.string.no_entries_for_exporting)
-                return@getContacts
-            }
+    private fun exportContactsTo(approved: Set<String>, filename: String, folder: File? = null, tree: Uri? = null) {
+        if (approved.isEmpty()) return
+        val app = applicationContext
+        ContactsHelper(app).getContacts(true, false, hashSetOf()) { contacts ->
             ensureBackgroundThread {
-                val stream = try {
-                    openOutputStream()
-                } catch (_: Exception) {
-                    null
+                var parts = emptyList<BackupPart>()
+                val outcome = runCatching {
+                    val selected = ExportAccounts.filter(app, contacts, approved)
+                    if (selected.isEmpty()) return@runCatching 0
+                    val parent = tree?.let { DocumentsContract.buildDocumentUriUsingTree(it, DocumentsContract.getTreeDocumentId(it)) }
+                    val existing = if (parent != null) ContactBackupParts.existingNames(app, parent)
+                        else requireNotNull(folder).list()?.toSet().orEmpty()
+                    parts = ContactBackupParts.stage(app, filename, selected) { it in existing }
+                    val allowed = { app.hasPermission(PERMISSION_READ_CONTACTS) }
+                    if (parent != null) ContactBackupParts.writeTree(app, parent, parts, allowed)
+                    else ContactBackupParts.writeLocal(requireNotNull(folder), parts, allowed)
                 }
-                VcfExporter().exportContacts(
-                    context = this,
-                    outputStream = stream,
-                    contacts = contacts,
-                    showExportingToast = true
-                ) { result ->
-                    toast(
-                        when (result) {
-                            VcfExporter.ExportResult.EXPORT_OK -> org.fossify.commons.R.string.exporting_successful
-                            VcfExporter.ExportResult.EXPORT_PARTIAL -> org.fossify.commons.R.string.exporting_some_entries_failed
-                            else -> org.fossify.commons.R.string.exporting_failed
-                        }
-                    )
+                parts.forEach { it.file.delete() }
+                runOnUiThread {
+                    outcome.onSuccess { count ->
+                        if (count == 0) toast(org.fossify.commons.R.string.no_entries_for_exporting)
+                        else toast(getString(R.string.contacts_backup_parts_saved, count))
+                    }.onFailure { toast(org.fossify.commons.R.string.exporting_failed) }
                 }
             }
         }
@@ -504,6 +500,7 @@ class SettingsActivity : SimpleActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         pendingExportSources.snapshot()?.let { outState.putStringArrayList(PENDING_EXPORT_SOURCES, it) }
+        outState.putString(PENDING_EXPORT_NAME, pendingExportName)
         super.onSaveInstanceState(outState)
     }
 
@@ -513,13 +510,14 @@ class SettingsActivity : SimpleActivity() {
             resultData?.data?.let { tryImportContactsFromFile(it) {} }
         } else if (requestCode == PICK_EXPORT_FILE_INTENT) {
             val sources = pendingExportSources.take()
+            val name = pendingExportName.also { pendingExportName = null }
             val uri = resultData?.data
             if (resultCode != Activity.RESULT_OK || uri == null) return
-            if (sources == null || uri.scheme != "content") {
+            if (sources.isNullOrEmpty() || name == null || uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) {
                 toast(R.string.contacts_export_choose_sources_again)
                 return
             }
-            exportContactsTo(sources) { contentResolver.openOutputStream(uri, "wt") }
+            exportContactsTo(sources, name, tree = uri)
         }
     }
 }

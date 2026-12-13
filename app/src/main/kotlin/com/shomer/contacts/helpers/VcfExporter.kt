@@ -41,7 +41,7 @@ class VcfExporter {
         })
     }
 
-    private fun prepare(context: Context, contact: Contact): PreparedVCard {
+    internal fun prepare(context: Context, contact: Contact): PreparedVCard {
         var omitted = false
         val card = VCard()
 
@@ -184,14 +184,21 @@ class VcfExporter {
             card.addUrl(it)
         }
 
-        if (contact.photoUri.isNotBlank()) {
-            val photo = try {
+        if (contact.photoUri.isNotBlank() || contact.photo != null) {
+            val embedded = try {
                 val uri = contact.photoUri.toUri()
                 val bytes = context.contentResolver.openInputStream(uri)?.let { readExportPhoto(it) }
                 val type = bytes?.let { exportPhotoType(it, context.contentResolver.getType(uri)) }
                 if (type != null && bytes != null) Photo(bytes, type) else null
             } catch (_: Exception) {
                 null
+            }
+            val photo = embedded ?: contact.photo?.let { bitmap ->
+                runCatching {
+                    val out = java.io.ByteArrayOutputStream()
+                    if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out) ||
+                        out.size() > 1024 * 1024) null else Photo(out.toByteArray(), ezvcard.parameter.ImageType.JPEG)
+                }.getOrNull()
             }
             if (photo == null) omitted = true else card.addPhoto(photo)
         }

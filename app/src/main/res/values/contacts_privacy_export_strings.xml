@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="contacts_share_private_with_permitted_apps">Share private contacts with apps that have Contacts access</string>
+    <string name="contacts_share_private_with_permitted_apps">Share private contacts with verified Shomer Phone</string>
     <string name="contacts_export_requires_read">Allow Contacts access to export contacts.</string>
     <string name="contacts_export_choose_sources_again">Choose the contact sources again before exporting.</string>
     <string name="contacts_no_writable_accounts">No writable contact accounts are available.</string>
     <string name="contacts_batch_partial">Some contacts could not be changed. Check the remaining entries.</string>
+    <string name="contacts_backup_parts_saved">Backup saved in %1$d vCard file(s).</string>
+    <string name="contacts_changed_during_edit">This contact changed while you were editing it. Reopen it before saving.</string>
+    <string name="contacts_confirm_account_move">Move this contact to the selected account? The original is removed only after the copy is saved.</string>
+    <string name="contacts_import_cancel_preparation">Cancel copy</string>
+    <string name="contacts_import_preparation_canceled">Copy canceled. No contacts were changed.</string>
+    <item name="dpad_no_touch_installed" type="id" />
+    <item name="dpad_contact_binding" type="id" />
+    <string name="contacts_backup_reselect_accounts">Automatic backups: choose accounts again</string>
+    <string name="contacts_backup_retry_settings">Automatic backups: last backup failed</string>
 </resources>

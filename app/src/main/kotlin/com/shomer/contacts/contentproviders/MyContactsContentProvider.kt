@@ -7,6 +7,8 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Process
+import android.content.pm.PackageManager
+import com.shomer.contacts.BuildConfig
 import com.google.gson.Gson
 import org.fossify.commons.helpers.LocalContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
@@ -16,9 +18,17 @@ class MyContactsContentProvider : ContentProvider() {
     override fun insert(uri: Uri, contentValues: ContentValues?) = null
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
-        if (context == null || !PrivateContactVisibility.allowsRead(Binder.getCallingUid(), Process.myUid(), context!!.config.sharePrivateContactsExternally)) {
-            return null
-        } else {
+        val app = context ?: return null
+        if (uri.pathSegments != listOf("contacts")) return null
+        val uid = Binder.getCallingUid()
+        val phone = if (BuildConfig.DEBUG) "com.shomer.phone.debug" else "com.shomer.phone"
+        val isCompanion = uid != Process.myUid() &&
+            app.packageManager.checkSignatures(uid, Process.myUid()) == PackageManager.SIGNATURE_MATCH &&
+            app.packageManager.getPackagesForUid(uid)?.singleOrNull() == phone
+        if (uid != Process.myUid() && !isCompanion) return null
+        val mayShare = PrivateContactVisibility.allowsRead(uid, Process.myUid(),
+            app.config.sharePrivateContactsExternally, isCompanion)
+        run {
             val matrixCursor = MatrixCursor(
                 arrayOf(
                     MyContactsContentProvider.COL_RAW_ID,
@@ -31,13 +41,16 @@ class MyContactsContentProvider : ContentProvider() {
                 )
             )
 
+            // A verified companion can distinguish intentional opt-out (empty) from unavailable (null).
+            if (!mayShare) return matrixCursor
             val favoritesOnly = selectionArgs?.getOrNull(0)?.equals("1") ?: false
             val withPhoneNumbersOnly = selectionArgs?.getOrNull(1)?.equals("1") ?: true
 
-            LocalContactsHelper(context!!).getPrivateSimpleContactsSync(favoritesOnly, withPhoneNumbersOnly).forEach {
-                val phoneNumbers = Gson().toJson(it.phoneNumbers)
-                val birthdays = Gson().toJson(it.birthdays)
-                val anniversaries = Gson().toJson(it.anniversaries)
+            val gson = Gson()
+            LocalContactsHelper(app).getPrivateSimpleContactsSync(favoritesOnly, withPhoneNumbersOnly).forEach {
+                val phoneNumbers = gson.toJson(it.phoneNumbers)
+                val birthdays = gson.toJson(it.birthdays)
+                val anniversaries = gson.toJson(it.anniversaries)
 
                 matrixCursor.newRow()
                     .add(MyContactsContentProvider.COL_RAW_ID, it.rawId)
@@ -64,6 +77,6 @@ class MyContactsContentProvider : ContentProvider() {
 
 /** The manifest checks the caller's Contacts permission; the preference gates only cross-app reads. */
 internal object PrivateContactVisibility {
-    fun allowsRead(callerUid: Int, appUid: Int, sharingEnabled: Boolean): Boolean =
-        callerUid == appUid || sharingEnabled
+    fun allowsRead(callerUid: Int, appUid: Int, sharingEnabled: Boolean, verifiedPhone: Boolean): Boolean =
+        callerUid == appUid || (sharingEnabled && verifiedPhone)
 }

@@ -41,6 +41,12 @@ class ContactManifestPrivacyTest {
         }
     }
 
+    @Test fun privateStoreExcludedFromAndroidApplicationBackupAndContactsCannotDirectDial() {
+        assertEquals(0, app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP)
+        val own = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+        assertFalse(own.requestedPermissions.orEmpty().contains(Manifest.permission.CALL_PHONE))
+    }
+
     @Test fun bootReceiverIsNotAnExternalEntryPoint() {
         val receiver = app.packageManager.getReceiverInfo(ComponentName(app, BootCompletedReceiver::class.java), 0)
         assertFalse(receiver.exported)

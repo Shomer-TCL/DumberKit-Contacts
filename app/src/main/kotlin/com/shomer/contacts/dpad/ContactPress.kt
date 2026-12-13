@@ -55,3 +55,19 @@ internal class FocusedContactPress<T : Any> {
         return Result.CONSUME
     }
 }
+
+/** Single physical press; repeat, focus loss and orphaned releases never activate. */
+internal class ReleaseKeyPress {
+    private val press = ContactPress()
+    fun handle(event: KeyEvent, enabled: Boolean = true): Boolean {
+        val identity = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
+        if (event.action == KeyEvent.ACTION_UP) {
+            return press.release(identity, event.isCanceled, enabled) == ContactPress.End.CONFIRM
+        }
+        if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
+            if (enabled) press.begin(identity) else press.cancel()
+        }
+        return false
+    }
+    fun cancel() = press.cancel()
+}

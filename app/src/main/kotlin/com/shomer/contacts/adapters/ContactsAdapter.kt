@@ -174,6 +174,7 @@ class ContactsAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.itemView.setTag(R.id.dpad_contact_binding, Any())
         val contact = contactItems[position]
         val allowLongClick = location != LOCATION_INSERT_OR_EDIT
         holder.bindView(contact, true, allowLongClick) { itemView, layoutPosition ->
@@ -208,6 +209,7 @@ class ContactsAdapter(
     }
 
     private fun showContactActions(anchor: View, contact: Contact) {
+        val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
         val isStarred = contact.starred == 1
         activity.dpadPopupMenu(anchor).apply {
             menu.apply {
@@ -227,6 +229,9 @@ class ContactsAdapter(
             }
 
             setOnMenuItemClickListener { item ->
+                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow ||
+                    anchor.getTag(R.id.dpad_contact_binding) !== openedBinding || contactItems.none { it === contact })
+                    return@setOnMenuItemClickListener false
                 when (item.itemId) {
                     R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact)
                     R.id.cab_add_to_favorites -> toggleFavorite(contact)

@@ -24,7 +24,6 @@ import org.fossify.commons.helpers.IS_PRIVATE
 import org.fossify.commons.helpers.ON_CLICK_CALL_CONTACT
 import org.fossify.commons.helpers.ON_CLICK_EDIT_CONTACT
 import org.fossify.commons.helpers.ON_CLICK_VIEW_CONTACT
-import org.fossify.commons.helpers.PERMISSION_CALL_PHONE
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.RadioItem
@@ -40,14 +39,11 @@ import com.shomer.contacts.helpers.ContactSourceSelection
 import com.shomer.contacts.helpers.findDuplicatesOfContact
 import com.shomer.contacts.helpers.VcfExporter
 
+/** Pre-fill the system/default Phone app; its own confirmation and exact-line picker own dialing. */
 fun SimpleActivity.startCallIntent(recipient: String) {
-    handlePermission(PERMISSION_CALL_PHONE) {
-        val action = if (it) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        Intent(action).apply {
-            data = Uri.fromParts("tel", recipient, null)
-            launchActivityIntent(this)
-        }
-    }
+    val number = recipient.trim()
+    if (number.isEmpty() || number.length > 256 || number.any { it.isISOControl() }) return
+    launchActivityIntent(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
 }
 
 fun SimpleActivity.showContactSourcePicker(currentSource: String, callback: (newSource: String) -> Unit) {
@@ -252,7 +248,15 @@ fun SimpleActivity.tryImportContactsFromFile(
         return
     }
     val resolver = applicationContext.contentResolver
-    ImportContactsDialog(this, { resolver.openInputStream(uri) }, callback)
+    ImportContactsDialog(this, { signal ->
+        val descriptor = resolver.openAssetFileDescriptor(uri, "r", signal)
+        try {
+            descriptor?.createInputStream()
+        } catch (e: Exception) {
+            descriptor?.close()
+            throw e
+        }
+    }, callback)
 }
 
 /** Only called by the app's own legacy file picker, not exported intents. */

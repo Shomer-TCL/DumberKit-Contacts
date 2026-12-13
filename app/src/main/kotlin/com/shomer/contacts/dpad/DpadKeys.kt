@@ -9,6 +9,7 @@ import android.widget.EditText
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.shomer.contacts.R
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import kotlin.math.roundToInt
@@ -35,14 +36,14 @@ fun wrapIndex(current: Int, count: Int, delta: Int) = if (count <= 0) 0 else ((c
  * never clicks.
  */
 class OkHold {
-    private val press = FocusedContactPress<View>()
+    private val press = FocusedContactPress<Any>()
 
     fun handle(event: KeyEvent, focused: View?): Boolean {
         if (!isOk(event.keyCode)) return false
 
         val eligible = focused?.takeIf { it !is EditText && it.isEnabled && (it.isClickable || it.isLongClickable) }
         val identity = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
-        return when (press.handle(identity, event.action, event.repeatCount, event.isCanceled, eligible)) {
+        return when (press.handle(identity, event.action, event.repeatCount, event.isCanceled, eligible?.getTag(R.id.dpad_contact_binding) ?: eligible)) {
             FocusedContactPress.Result.PASS -> false
             FocusedContactPress.Result.CONSUME -> true
             FocusedContactPress.Result.CLICK -> { eligible?.performClick(); true }
@@ -70,10 +71,7 @@ fun RecyclerView.stepRow(delta: Int): Boolean {
     }
 
     val row = findViewHolderForAdapterPosition(target)?.itemView
-    if (row != null) {
-        row.requestFocus()
-        return true
-    }
+    if (row?.requestFocus() == true) return true
 
     // offsets are measured from the top padding
     val rowHeight = findViewHolderForAdapterPosition(current)?.itemView?.height ?: 0

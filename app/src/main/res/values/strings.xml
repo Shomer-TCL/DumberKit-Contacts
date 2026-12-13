@@ -115,7 +115,7 @@
     <string name="vcard_import_another">Import another file</string>
     <string name="vcard_import_reading">Reading vCard…</string>
     <string name="vcard_import_queued">Waiting to import…</string>
-    <string name="vcard_import_counts">%1$d added, %2$d failed, %3$d uncertain</string>
+    <string name="vcard_import_counts">%1$d added, %2$d failed, %3$d uncertain, %4$d already present.</string>
     <string name="vcard_import_progress">%1$d of %2$d processed. %3$s</string>
     <string name="vcard_import_finished">Import finished. %1$s</string>
     <string name="vcard_import_cannot_start">Import could not continue. %1$s</string>

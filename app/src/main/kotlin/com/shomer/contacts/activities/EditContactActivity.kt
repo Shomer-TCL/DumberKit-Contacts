@@ -126,6 +126,7 @@ import org.fossify.commons.models.contacts.Organization
 import org.fossify.commons.views.MyAutoCompleteTextView
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.findDuplicatesOfContact
@@ -244,6 +245,30 @@ open class EditContactActivity : ContactActivity() {
         }
     }
 
+    private data class RawRevision(val version: Long, val aggregate: Long, val name: String?,
+        val type: String?, val dataSet: String?)
+    private var originalRevision: RawRevision? = null
+
+    private fun rawRevision(id: Int): RawRevision? {
+        val raw = android.provider.ContactsContract.RawContacts.CONTENT_URI
+        val uri = android.content.ContentUris.withAppendedId(raw, id.toLong())
+        val fields = arrayOf("version", "contact_id", "account_name", "account_type", "data_set", "deleted")
+        return contentResolver.query(uri, fields, null, null, null)?.use { c ->
+            if (!c.moveToFirst() || c.getInt(5) != 0) null
+            else RawRevision(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4))
+        }
+    }
+
+    private fun sourceStillCurrent(original: Contact, expected: RawRevision?): Boolean {
+        if (original.id == 0) return true
+        if (!original.isPrivate()) return expected != null && rawRevision(original.id) == expected
+        val current = ContactsHelper(this).getContactWithId(original.id, true) ?: return false
+        val first = original.photo
+        val second = current.photo
+        return original.copy(photo = null) == current.copy(photo = null) &&
+            (if (first == null || second == null) first == second else first.sameAs(second))
+    }
+
     private fun initContact() {
         if (isFinishing || isDestroyed || saveGate.active || deleteGate.active) return
         val request = loadGeneration.next()
@@ -254,6 +279,7 @@ open class EditContactActivity : ContactActivity() {
         val needsExistingContact = explicitId != 0 || action == Intent.ACTION_EDIT ||
             (action == ADD_NEW_CONTACT_NUMBER && data != null)
         if (!needsExistingContact) {
+            originalRevision = null
             contact = null
             gotContact()
             return
@@ -267,14 +293,19 @@ open class EditContactActivity : ContactActivity() {
                 } else {
                     resolveEditContactId(data, privateId)
                 }
-                if (id <= 0) null else ContactsHelper(this).getContactWithId(id, privateId)
+                if (id <= 0) return@runCatching null
+                val revision = if (privateId) null else rawRevision(id) ?: return@runCatching null
+                val record = ContactsHelper(this).getContactWithId(id, privateId) ?: return@runCatching null
+                if (!privateId && rawRevision(id) != revision) return@runCatching null
+                record to revision
             }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed || !loadGeneration.isCurrent(request) || saveGate.active || deleteGate.active) return@runOnUiThread
                 if (loaded == null) {
                     showUnavailableContact()
                 } else {
-                    contact = loaded
+                    contact = loaded.first
+                    originalRevision = loaded.second
                     gotContact()
                 }
             }
@@ -622,11 +653,19 @@ open class EditContactActivity : ContactActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private val menuKeyPress = ReleaseKeyPress()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            menuKeyPress.cancel()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if ((saveGate.active || deleteGate.active) && !event.isSystem) return true
         if (isMenuKey(event.keyCode)) {
             // open on key up, otherwise the popup gets the key up and stops reacting to keys
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && contact != null) {
+            if (menuKeyPress.handle(event, contact != null)) {
                 showDpadMenu()
             }
             return true
@@ -1547,8 +1586,9 @@ open class EditContactActivity : ContactActivity() {
             toast(R.string.contact_write_permission_required)
             return
         }
-        if (moving && draft.groups.isNotEmpty() && !moveConfirmed) {
-            org.fossify.commons.dialogs.ConfirmationDialog(this, getString(R.string.contact_move_without_groups)) {
+        if (moving && !moveConfirmed) {
+            val message = if (draft.groups.isNotEmpty()) R.string.contact_move_without_groups else R.string.contacts_confirm_account_move
+            org.fossify.commons.dialogs.ConfirmationDialog(this, getString(message)) {
                 if (contact?.id == original.id && contact?.source == draft.source) saveContact(moveConfirmed = true)
             }
             return
@@ -1557,33 +1597,30 @@ open class EditContactActivity : ContactActivity() {
         ++sourceRevision
         hideKeyboard()
 
-        val oldPrimary = original.phoneNumbers.find { it.isPrimary }
-        val newPrimary = draft.phoneNumbers.find { it.isPrimary }
-        val status = getPrimaryNumberStatus(oldPrimary, newPrimary)
+        val expected = originalRevision
         if (original.id == 0) toast(R.string.inserting)
         ensureBackgroundThread {
+            val fresh = runCatching { sourceStillCurrent(original, expected) }.getOrDefault(false)
+            if (!fresh) {
+                runOnUiThread {
+                    saveGate.finish()
+                    if (!isFinishing && !isDestroyed) toast(R.string.contacts_changed_during_edit)
+                }
+                return@ensureBackgroundThread
+            }
             val result = runCatching {
                 val helper = ContactsHelper(this)
                 when {
                     moving -> moveContact(
                         insert = { insertMovedContact(helper, draft) },
-                        removeOriginal = { deleteExactContact(original) }
+                        removeOriginal = { sourceStillCurrent(original, expected) && deleteExactContact(original) }
                     )
                     draft.id == 0 -> if (helper.insertContact(draft)) ContactWriteResult.SAVED else ContactWriteResult.FAILED
                     helper.updateContact(draft, getPhotoUpdateStatus(original.photoUri, draft.photoUri)) -> ContactWriteResult.SAVED
                     else -> ContactWriteResult.FAILED
                 }
             }.getOrDefault(ContactWriteResult.FAILED)
-
-            if (result == ContactWriteResult.SAVED && !externalContactEntry && !moving && original.id != 0 && status != PrimaryNumberStatus.UNCHANGED) {
-                runCatching {
-                    updateDefaultNumberForDuplicateContacts(draft, Pair(oldPrimary, newPrimary), status) {
-                        completeSave(result, draft.source)
-                    }
-                }.onFailure { completeSave(result, draft.source) }
-            } else {
-                completeSave(result, draft.source)
-            }
+            completeSave(result, draft.source)
         }
     }
 
@@ -1802,53 +1839,6 @@ open class EditContactActivity : ContactActivity() {
         return websites
     }
 
-    private fun updateDefaultNumberForDuplicateContacts(
-        updatedContact: Contact,
-        toggleState: Pair<PhoneNumber?, PhoneNumber?>,
-        primaryStatus: PrimaryNumberStatus,
-        callback: () -> Unit
-    ) {
-        val contactsHelper = ContactsHelper(this)
-
-        // same as ContactsHelper.getDuplicatesOfContact(), without loading every contact first
-        val findDuplicates: ((ArrayList<Contact>) -> Unit) -> Unit = { done ->
-            if (updatedContact.isPrivate()) {
-                contactsHelper.getDuplicatesOfContact(updatedContact, false, done)
-            } else {
-                ensureBackgroundThread { done(runCatching { findDuplicatesOfContact(updatedContact) }.getOrDefault(arrayListOf())) }
-            }
-        }
-
-        findDuplicates { contacts ->
-            ensureBackgroundThread {
-                try {
-                    val displayContactSources = getVisibleContactSources()
-                    contacts.filter { displayContactSources.contains(it.source) }.forEach { contact ->
-                        val duplicate = contactsHelper.getContactWithId(contact.id, contact.isPrivate())
-                        if (duplicate != null) {
-                            if (primaryStatus == PrimaryNumberStatus.UNSTARRED) {
-                                val number = duplicate.phoneNumbers.find { it.normalizedNumber == toggleState.first!!.normalizedNumber }
-                                number?.isPrimary = false
-                            } else if (primaryStatus == PrimaryNumberStatus.STARRED) {
-                                val number = duplicate.phoneNumbers.find { it.normalizedNumber == toggleState.second!!.normalizedNumber }
-                                if (number != null) {
-                                    duplicate.phoneNumbers.forEach {
-                                        it.isPrimary = false
-                                    }
-                                    number.isPrimary = true
-                                }
-                            }
-
-                            contactsHelper.updateContact(duplicate, PHOTO_UNCHANGED)
-                        }
-                    }
-
-                } finally {
-                    callback()
-                }
-            }
-        }
-    }
 
     private fun getPrimaryNumberStatus(oldPrimary: PhoneNumber?, newPrimary: PhoneNumber?): PrimaryNumberStatus {
         return if (oldPrimary != null && newPrimary != null && oldPrimary != newPrimary) {

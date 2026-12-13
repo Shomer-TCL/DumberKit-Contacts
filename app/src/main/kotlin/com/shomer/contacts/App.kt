@@ -36,6 +36,8 @@ import com.shomer.contacts.helpers.VCardImportJobs
 private const val ICON_ALIASES_MIGRATED = "dumberkit_red_icon_v3"
 
 class App : FossifyApp() {
+    internal val vCardImportJobs by lazy { VCardImportJobs(this) }
+
     override fun onCreate() {
         super.onCreate()
         VCardImportJobs.get(this).recover()

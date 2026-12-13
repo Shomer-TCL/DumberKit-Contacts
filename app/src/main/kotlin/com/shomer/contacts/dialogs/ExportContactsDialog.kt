@@ -13,6 +13,7 @@ import com.shomer.contacts.adapters.FilterContactSourcesAdapter
 import com.shomer.contacts.databinding.DialogExportContactsBinding
 import com.shomer.contacts.extensions.config
 import java.io.File
+import com.shomer.contacts.helpers.ExportAccounts
 
 class ExportContactsDialog(
     val activity: SimpleActivity, val path: String, val hidePath: Boolean,
@@ -87,12 +88,14 @@ class ExportContactsDialog(
                                 ignoreClicks = true
                                 activity.config.lastExportPath = file.absolutePath.getParentPath()
                                 val selectedSources = (binding.exportContactsList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
-                                val ignoredSources = contactSources
-                                    .filter { !selectedSources.contains(it) }
-                                    .map { it.getFullIdentifier() }
-                                    .toHashSet()
+                                val approved = selectedSources.mapTo(hashSetOf(), ExportAccounts::key)
+                                if (approved.isEmpty()) {
+                                    ignoreClicks = false
+                                    activity.toast(org.fossify.commons.R.string.no_entries_for_exporting)
+                                    return@setOnClickListener
+                                }
                                 alertDialog.dismiss()
-                                callback(file, ignoredSources)
+                                callback(file, approved)
                             }
 
                             else -> activity.toast(org.fossify.commons.R.string.invalid_name)
@@ -117,7 +120,7 @@ class ExportContactsDialog(
         contactSources.addAll(contactSourcesWithCount)
 
         activity.runOnUiThread {
-            binding.exportContactsList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, activity.getVisibleContactSources())
+            binding.exportContactsList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, emptyList(), exactOnly = true)
         }
     }
 }
