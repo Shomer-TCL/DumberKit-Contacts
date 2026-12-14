@@ -47,6 +47,7 @@ import com.shomer.contacts.dpad.isOk
 import com.shomer.contacts.dpad.ContactPress
 import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.stepRow
+import com.shomer.contacts.dpad.GridTabNavigation
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.adapters.ViewPagerAdapter
@@ -737,11 +738,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
                 val grid = list?.layoutManager as? GridLayoutManager
                 if (inList && grid != null && grid.spanCount > 1) {
-                    val column = list.focusedAdapterPosition() % grid.spanCount
-                    val atEdge = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) column == 0 else column == grid.spanCount - 1
-                    if (!atEdge) {
-                        return false
-                    }
+                    val direction = GridTabNavigation.horizontalStep(
+                        position = list.focusedAdapterPosition(),
+                        itemCount = list.adapter?.itemCount ?: 0,
+                        spanCount = grid.spanCount,
+                        left = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT,
+                        rtl = list.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+                    )
+                    if (direction == GridTabNavigation.Step.UNKNOWN_POSITION) return true
+                    if (direction == GridTabNavigation.Step.WITHIN_ROW) return false
                 }
 
                 // one tab per press: a held arrow doesn't race through the tabs

@@ -10,6 +10,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.view.KeyEvent
+import android.view.View
 import androidx.core.view.doOnLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.viewpager.widget.ViewPager
@@ -24,6 +25,7 @@ import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.dpad.stepRow
+import com.shomer.contacts.dpad.GridTabNavigation
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.fragments.MyViewPagerFragment
@@ -128,10 +130,19 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     val isLeft = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
                     val grid = list.layoutManager as? GridLayoutManager
-                    val column = if (grid != null && grid.spanCount > 1) list.focusedAdapterPosition() % grid.spanCount else -1
-                    val insideGrid = column >= 0 && grid != null && (if (isLeft) column > 0 else column < grid.spanCount - 1)
+                    val gridStep = if (grid != null && grid.spanCount > 1) {
+                        GridTabNavigation.horizontalStep(
+                            position = list.focusedAdapterPosition(),
+                            itemCount = list.adapter?.itemCount ?: 0,
+                            spanCount = grid.spanCount,
+                            left = isLeft,
+                            rtl = list.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+                        )
+                    } else null
+                    if (gridStep == GridTabNavigation.Step.UNKNOWN_POSITION) return true
+                    val canLeaveGrid = gridStep != GridTabNavigation.Step.WITHIN_ROW
                     val count = binding.viewPager.adapter?.count ?: 0
-                    if (!insideGrid && count > 1) {
+                    if (canLeaveGrid && count > 1) {
                         if (event.repeatCount == 0) {
                             binding.viewPager.currentItem = wrapIndex(binding.viewPager.currentItem, count, if (isLeft) -1 else 1)
                             binding.viewPager.post { getCurrentFragment()?.focusContent(0) }
