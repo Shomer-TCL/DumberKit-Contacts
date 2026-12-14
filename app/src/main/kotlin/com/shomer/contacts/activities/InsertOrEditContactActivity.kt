@@ -227,12 +227,18 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun onBackPressedCompat(): Boolean {
-        return if (binding.insertEditMenu.isSearchOpen) {
-            binding.insertEditMenu.closeSearch()
-            true
-        } else {
-            false
+        // Back can close search without destroying this Activity. Invalidate any
+        // unresolved pick first so a late provider response cannot return it.
+        val canceledPick = isResolvingSelection
+        if (canceledPick) {
+            selectionDeadline.cancel()
+            isResolvingSelection = false
         }
+        if (binding.insertEditMenu.isSearchOpen) {
+            binding.insertEditMenu.closeSearch()
+            return true
+        }
+        return canceledPick
     }
 
     private fun initFragments() {

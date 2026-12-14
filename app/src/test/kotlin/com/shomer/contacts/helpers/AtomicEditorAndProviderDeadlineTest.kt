@@ -63,6 +63,19 @@ class AtomicEditorAndProviderDeadlineTest {
         assertTrue(changedFieldFamilies(listOf(name), listOf(name)).isEmpty())
     }
 
+    @Test fun explicitCancellationDropsLateResultAndTimeoutWithoutBlockingNextSelection() {
+        val deadline = ProviderLoadDeadline(10)
+        var timedOut = 0
+        val abandoned = deadline.begin { timedOut++ }
+        deadline.cancel()
+        assertFalse(deadline.finish(abandoned))
+        val next = deadline.begin { timedOut++ }
+        assertFalse(deadline.finish(abandoned))
+        assertTrue(deadline.finish(next))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(11))
+        assertEquals(0, timedOut)
+    }
+
     @Test fun timeoutReleasesOnlyItsOwnProviderGenerationAndLateResultsAreRejected() {
         val deadline = ProviderLoadDeadline(10)
         var timedOut = 0
