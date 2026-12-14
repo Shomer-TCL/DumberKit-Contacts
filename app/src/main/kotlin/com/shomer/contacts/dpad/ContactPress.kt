@@ -39,6 +39,9 @@ internal class FocusedContactPress<T : Any> {
         held = false
     }
 
+    /** Keep ownership through UP, but never activate after the focus leaves this target. */
+    fun disarm() { target = null }
+
     fun handle(key: ContactPress.Identity, action: Int, repeat: Int, cancelled: Boolean, current: T?): Result {
         if (isFreshContactPress(action, repeat, cancelled)) {
             active = if (current != null) key else null

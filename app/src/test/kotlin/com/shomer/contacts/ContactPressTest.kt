@@ -53,6 +53,29 @@ class ContactPressTest {
         assertEquals(Result.CONSUME, state.handle(press, KeyEvent.ACTION_UP, 0, false, confirm))
     }
 
+    @Test fun interruptedRowPressCannotReviveOnTheSameRow() {
+        val gate = FocusedContactPress<Any>()
+        val down = ContactPress.Identity(KeyEvent.KEYCODE_DPAD_CENTER, 100, 1)
+        val row = Any()
+        assertEquals(Result.CONSUME, gate.handle(down, KeyEvent.ACTION_DOWN, 0, false, row))
+        gate.disarm() // the activity lost focus before any repeat or release
+        assertEquals(Result.CONSUME, gate.handle(down, KeyEvent.ACTION_DOWN, 1, false, row))
+        assertEquals(Result.CONSUME, gate.handle(down, KeyEvent.ACTION_UP, 0, false, row))
+        val fresh = down.copy(downTime = 200)
+        assertEquals(Result.CONSUME, gate.handle(fresh, KeyEvent.ACTION_DOWN, 0, false, row))
+        assertEquals(Result.CLICK, gate.handle(fresh, KeyEvent.ACTION_UP, 0, false, row))
+    }
+
+    @Test fun interruptedRowPressSwallowsItsReleaseEvenAfterFocusMovesIntoAnEditor() {
+        val gate = FocusedContactPress<Any>()
+        val down = ContactPress.Identity(KeyEvent.KEYCODE_DPAD_CENTER, 100, 1)
+        assertEquals(Result.CONSUME, gate.handle(down, KeyEvent.ACTION_DOWN, 0, false, Any()))
+        gate.disarm()
+        assertEquals(Result.PASS, gate.handle(down.copy(device = 2), KeyEvent.ACTION_UP, 0, false, null))
+        assertEquals(Result.CONSUME, gate.handle(down, KeyEvent.ACTION_UP, 0, false, null))
+        assertEquals(Result.PASS, gate.handle(down, KeyEvent.ACTION_UP, 0, false, null))
+    }
+
     @Test fun auxiliaryOkLongClicksOnlyOnceAndDiscardsWrongOrCancelledRelease() {
         val state = FocusedContactPress<Any>()
         val press = ContactPress.Identity(23, 55, 1)

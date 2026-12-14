@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Bundle
 import android.view.KeyEvent
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.getColoredDrawableWithColor
@@ -17,6 +18,23 @@ import com.shomer.contacts.helpers.LOCATION_FAVORITES_TAB
 
 open class SimpleActivity : BaseSimpleActivity() {
     private val okHold = OkHold()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+            if (old !== new) okHold.disarm()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) okHold.disarm()
+    }
+
+    override fun onPause() {
+        okHold.disarm()
+        super.onPause()
+    }
 
     // every screen: OK clicks on release, held OK runs the focused row's long-click (its actions) once
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

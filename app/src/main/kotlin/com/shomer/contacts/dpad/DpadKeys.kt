@@ -38,10 +38,15 @@ fun wrapIndex(current: Int, count: Int, delta: Int) = if (count <= 0) 0 else ((c
 class OkHold {
     private val press = FocusedContactPress<Any>()
 
+    internal fun disarm() = press.disarm()
+
     fun handle(event: KeyEvent, focused: View?): Boolean {
         if (!isOk(event.keyCode)) return false
 
-        val eligible = focused?.takeIf { it !is EditText && it.isEnabled && (it.isClickable || it.isLongClickable) }
+        val eligible = focused?.takeIf {
+            it !is EditText && it.isEnabled && it.isAttachedToWindow && it.isShown &&
+                it.hasWindowFocus() && (it.isClickable || it.isLongClickable)
+        }
         val identity = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
         return when (press.handle(identity, event.action, event.repeatCount, event.isCanceled, eligible?.getTag(R.id.dpad_contact_binding) ?: eligible)) {
             FocusedContactPress.Result.PASS -> false
