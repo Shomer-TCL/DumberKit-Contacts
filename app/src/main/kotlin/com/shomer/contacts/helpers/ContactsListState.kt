@@ -43,3 +43,10 @@ internal class PendingSearchFocus {
     fun take(query: String): (() -> Unit)? = pending?.takeIf { it.first == query }
         ?.second?.also { pending = null }
 }
+
+internal object SearchResultFocus {
+    fun isCurrent(
+        request: Long, latest: Long, searchOpen: Boolean,
+        inputFocused: Boolean, sameTab: Boolean, windowFocused: Boolean
+    ): Boolean = request == latest && searchOpen && inputFocused && sameTab && windowFocused
+}

@@ -77,10 +77,7 @@ internal fun showVCardImportStatus(
         .setTitle(R.string.vcard_import_title)
         .setMessage(R.string.vcard_import_reading)
         .setPositiveButton(android.R.string.ok, null)
-        .setNegativeButton(R.string.contacts_import_cancel_preparation) { _, _ ->
-            jobs.current()?.takeIf { it.phase == ImportPhase.PREPARING && (jobId == null || it.id == jobId) }
-                ?.let { jobs.cancelPreparation(it.id) }
-        }
+        .setNegativeButton(R.string.contacts_import_cancel_preparation, null)
         .apply {
             if (importAnother != null) setNeutralButton(R.string.vcard_import_another) { _, _ -> importAnother() }
         }
@@ -94,8 +91,19 @@ internal fun showVCardImportStatus(
         val visible = status?.takeIf { jobId == null || it.id == jobId }
         dialog.setMessage(visible?.describe(activity) ?: activity.getString(R.string.vcard_import_reading))
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.isEnabled = visible?.active == false
-        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.visibility =
-            if (visible?.phase == ImportPhase.PREPARING) android.view.View.VISIBLE else android.view.View.GONE
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.let { button ->
+            val preparing = visible?.phase == ImportPhase.PREPARING
+            val retry = visible?.active == true && visible.queueUnavailable
+            val shown = preparing || retry
+            if (!shown && button.hasFocus()) dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+            button.visibility = if (shown) android.view.View.VISIBLE else android.view.View.GONE
+            button.setText(if (retry) R.string.vcard_import_retry_queue else R.string.contacts_import_cancel_preparation)
+            button.setOnClickListener {
+                val current = jobs.current()?.takeIf { it.id == visible?.id } ?: return@setOnClickListener
+                if (retry && current.active) jobs.retryQueue(current.id)
+                else if (preparing && current.phase == ImportPhase.PREPARING) jobs.cancelPreparation(current.id)
+            }
+        }
     }
     dialog.setOnDismissListener {
         jobs.updates.removeObserver(observer)

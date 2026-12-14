@@ -71,6 +71,7 @@ import com.shomer.contacts.helpers.ContactJumpLetters
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.cancelDpadFocusRetry
+import com.shomer.contacts.helpers.SearchResultFocus
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.tabsList
 import com.shomer.contacts.interfaces.RefreshContactsListener
@@ -266,7 +267,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onPause() {
         cancelDeferredFocus()
-        searchPress.cancel()
+        searchPress.disarm()
         searchKeyboardGeneration++
         super.onPause()
         storeStateVariables()
@@ -530,7 +531,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
         cancelDeferredFocus()
         searchKeyboardGeneration++
-        searchPress.cancel()
+        searchPress.disarm()
         hideKeyboard()
         binding.mainSearchBar.beGone()
         binding.mainSearchInput.setText("")
@@ -550,10 +551,20 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     /** Moves focus into the list of the visible tab, keeping [position] if given. */
     private fun focusCurrentList(position: Int = -1): Boolean {
         val fragment = getCurrentFragment() ?: return false
-        if (isSearchOpen && currentFocus === binding.mainSearchInput && fragment.whenSearchReady {
-                if (hasWindowFocus() && isSearchOpen && currentFocus === binding.mainSearchInput &&
-                    getCurrentFragment() === fragment) fragment.focusContent(position)
-            }) return true
+        if (isSearchOpen && currentFocus === binding.mainSearchInput) {
+            val request = focusNavigation
+            if (fragment.whenSearchReady {
+                    if (SearchResultFocus.isCurrent(request, focusNavigation, isSearchOpen,
+                            currentFocus === binding.mainSearchInput, getCurrentFragment() === fragment,
+                            hasWindowFocus())) {
+                        fragment.focusContent(position)
+                    }
+                }) return true
+            // Empty search results aren't an empty tab: keep the input ready
+            // to refine the query instead of moving focus to the pager.
+            fragment.focusContent(position)
+            return true
+        }
         return fragment.focusContent(position)
     }
 
@@ -657,6 +668,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         if (!hasFocus) {
             menuKeyPress.cancel()
             lettersKeyPress.cancel()
+            searchPress.disarm()
+            searchKeyboardGeneration++
+            focusNavigation++
         }
     }
 
@@ -683,7 +697,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 return true
             }
         } else if (fresh) {
-            searchPress.cancel()
+            searchPress.disarm()
         }
 
         // open the popup and the letter grid on key up, otherwise the new window receives the key up and stops

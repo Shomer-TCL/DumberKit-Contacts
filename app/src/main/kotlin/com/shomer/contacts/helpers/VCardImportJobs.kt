@@ -37,6 +37,7 @@ internal data class ImportStatus(
     val target: PinnedLocalAccount? = null,
     val setParts: Int = 0,
     val setImport: Boolean = false,
+    val queueUnavailable: Boolean = false,
 ) {
     val active get() = phase.active
 
@@ -44,6 +45,7 @@ internal data class ImportStatus(
         val counts = context.getString(
             R.string.vcard_import_counts, checkpoint.imported, checkpoint.failed, checkpoint.uncertain, checkpoint.duplicates,
         )
+        if (active && queueUnavailable) return context.getString(R.string.vcard_import_queue_unavailable)
         return when (phase) {
             ImportPhase.PREPARING, ImportPhase.READING -> context.getString(
                 if (setImport) R.string.contacts_set_verifying else R.string.vcard_import_reading
@@ -171,13 +173,15 @@ internal class VCardImportJobs(private val app: App) {
     /** Restore a durable job after process death; a canceled or incomplete copy cannot reach the writer. */
     fun recover() {
         executor.execute {
-            synchronized(this) {
+            val resumeId = synchronized(this) {
                 if (preparing != null) return@execute
                 val saved = latest
                 if (saved?.phase == ImportPhase.PREPARING) {
-                    runCatching { save(saved.copy(phase = ImportPhase.CANNOT_START)) }
-                } else if (saved?.active == true) {
-                    enqueue(saved.id)
+                    val terminal = saved.copy(phase = ImportPhase.CANNOT_START)
+                    runCatching { save(terminal) }.onFailure {
+                        latest = terminal
+                        display(terminal)
+                    }
                 }
                 val keep = latest?.takeIf { it.active }?.let { if (it.setParts == 0) file(it.id).name else setDirectory(it.id).name }
                 directory.listFiles()?.forEach { candidate ->
@@ -188,20 +192,49 @@ internal class VCardImportJobs(private val app: App) {
                         candidate.extension in setOf("vcf", "set")
                     if (owned && candidate.name != keep) candidate.deleteRecursively()
                 }
+                latest?.takeIf { it.active && it.phase != ImportPhase.PREPARING }?.id
             }
+            if (resumeId != null) enqueue(resumeId)
         }
     }
 
+    @Synchronized
+    fun retryQueue(id: String) {
+        val paused = latest?.takeIf { it.id == id && it.active && it.queueUnavailable } ?: return
+        val pending = paused.copy(queueUnavailable = false)
+        latest = pending
+        display(pending)
+        executor.execute { enqueue(id) }
+    }
+
+    @Synchronized
+    private fun applyQueueOutcome(attempt: ImportStatus, unavailable: Boolean) {
+        val status = latest ?: return
+        if (!ImportQueueFeedback.applies(status.active, status === attempt)) return
+        val updated = status.copy(queueUnavailable = unavailable)
+        latest = updated
+        display(updated)
+    }
+
     private fun enqueue(id: String) {
+        val attempt = latest?.takeIf { it.id == id && it.active && it.phase != ImportPhase.PREPARING } ?: return
         val request = OneTimeWorkRequestBuilder<VCardImportWorker>()
             .setInputData(workDataOf(KEY_JOB to id))
             .build()
         // KEEP avoids duplicate workers when the app reopens after enqueueing.
-        runCatching {
+        val scheduled = try {
             WorkManager.getInstance(app).enqueueUniqueWork("vcard-import-$id", ExistingWorkPolicy.KEEP, request)
-                .result.get()
+                .result.get(10, TimeUnit.SECONDS)
+            true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Exception) {
+            false
         }
-        // Leave a failed enqueue durable and queued; the next app launch can enqueue it again.
+        // A timeout might still enqueue work. Never discard the file,
+        // clear the checkpoint, or start a second job; KEEP enables safe retry.
+        applyQueueOutcome(attempt, unavailable = !scheduled)
     }
 
     private fun file(id: String): File = File(directory, "${UUID.fromString(id)}.vcf")
@@ -227,8 +260,11 @@ internal class VCardImportJobs(private val app: App) {
             .putString("target_type", value.target?.type).putInt("set_parts", value.setParts)
             .putBoolean("set_import", value.setImport).commit()
         if (!persisted) throw IOException("Could not save import checkpoint")
-        latest = value
-        if (publish) changes.postValue(value)
+        // A running worker that saved a new checkpoint supersedes any
+        // uncertainty from the scheduler's acknowledgement.
+        val durable = value.copy(queueUnavailable = false)
+        latest = durable
+        if (publish) changes.postValue(durable)
     }
 
     fun display(status: ImportStatus) {

@@ -5,4 +5,6 @@
     <string name="select_contact_detail">Choose a contact detail</string>
     <string name="group_delete_incomplete">Some selected groups could not be deleted.</string>
     <string name="group_rename_failed">The group could not be renamed. Try again.</string>
+    <string name="vcard_import_queue_unavailable">Android did not confirm starting the import. Your selected file is still staged on this phone. Use Retry to resume this import without choosing the file again.</string>
+    <string name="vcard_import_retry_queue">Retry</string>
 </resources>

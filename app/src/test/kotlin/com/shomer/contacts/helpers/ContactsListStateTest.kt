@@ -69,4 +69,12 @@ class ContactsListStateTest {
         assertFalse(state.isCurrentGroups(old))
         assertTrue(state.isCurrentGroups(current))
     }
+    @Test fun deliveredSearchResultsNeverActOnStaleDpadIntent() {
+        assertTrue(SearchResultFocus.isCurrent(4, 4, true, true, true, true))
+        assertFalse(SearchResultFocus.isCurrent(4, 5, true, true, true, true))
+        assertFalse(SearchResultFocus.isCurrent(4, 4, false, true, true, true))
+        assertFalse(SearchResultFocus.isCurrent(4, 4, true, false, true, true))
+        assertFalse(SearchResultFocus.isCurrent(4, 4, true, true, false, true))
+        assertFalse(SearchResultFocus.isCurrent(4, 4, true, true, true, false))
+    }
 }

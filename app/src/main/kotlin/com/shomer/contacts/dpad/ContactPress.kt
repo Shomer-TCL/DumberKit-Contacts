@@ -10,15 +10,18 @@ internal class ContactPress {
     data class Identity(val key: Int, val downTime: Long, val device: Int)
     enum class End { IGNORE, CONSUMED, CONFIRM }
     private var active: Identity? = null
+    private var armed = false
 
-    fun begin(identity: Identity) { active = identity }
+    fun begin(identity: Identity) { active = identity; armed = true }
     fun consumes(identity: Identity) = active == identity
-    fun cancel() { active = null }
+    fun disarm() { armed = false }
+    fun cancel() { active = null; armed = false }
 
     fun release(identity: Identity, cancelled: Boolean, stillInEditor: Boolean): End {
         if (!consumes(identity)) return End.IGNORE
+        val confirm = armed && !cancelled && stillInEditor
         cancel()
-        return if (!cancelled && stillInEditor) End.CONFIRM else End.CONSUMED
+        return if (confirm) End.CONFIRM else End.CONSUMED
     }
 }
 

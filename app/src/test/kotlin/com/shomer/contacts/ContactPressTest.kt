@@ -67,4 +67,16 @@ class ContactPressTest {
         assertEquals(Result.CONSUME, state.handle(press, KeyEvent.ACTION_DOWN, 0, false, target))
         assertEquals(Result.CLICK, state.handle(press, KeyEvent.ACTION_UP, 0, false, target))
     }
+    @Test fun disarmedEditorPressStillConsumesItsOrphanedRelease() {
+        val gate = ContactPress()
+        val first = ContactPress.Identity(KeyEvent.KEYCODE_DPAD_CENTER, 100, 1)
+        val other = first.copy(downTime = 200)
+        gate.begin(first)
+        gate.disarm()
+        assertEquals(ContactPress.End.IGNORE, gate.release(other, false, true))
+        assertTrue(gate.consumes(first))
+        assertEquals(ContactPress.End.CONSUMED, gate.release(first, false, true))
+        gate.begin(other)
+        assertEquals(ContactPress.End.CONFIRM, gate.release(other, false, true))
+    }
 }
