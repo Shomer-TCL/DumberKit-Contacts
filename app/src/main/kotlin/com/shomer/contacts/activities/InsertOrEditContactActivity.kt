@@ -10,6 +10,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.doOnLayout
 import androidx.recyclerview.widget.GridLayoutManager
@@ -26,6 +27,7 @@ import com.shomer.contacts.dialogs.FilterContactSourcesDialog
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.dpad.GridTabNavigation
+import com.shomer.contacts.dpad.TabFocusRequest
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.fragments.MyViewPagerFragment
@@ -58,6 +60,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private val providerLoad = ProviderLoadDeadline()
     private var isResolvingSelection = false
     private val selectionDeadline = ProviderLoadDeadline()
+    private val tabFocusRequest = TabFocusRequest()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,11 +121,22 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         setupTabColors()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) tabFocusRequest.cancel()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) tabFocusRequest.cancel()
+        return super.dispatchTouchEvent(event)
+    }
+
     /**
      * On a contact row: Left/Right switch between the Contacts and Favorites tabs, one tab per press and wrapping round
      * (inside a favorites grid only from its first or last column); Up/Down move exactly one row.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) tabFocusRequest.cancel()
         val focused = currentFocus
         val list = getCurrentFragment()?.getListView()
         if (event.action == KeyEvent.ACTION_DOWN && focused != null && list != null && list.findContainingItemView(focused) != null) {
@@ -144,8 +158,18 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                     val count = binding.viewPager.adapter?.count ?: 0
                     if (canLeaveGrid && count > 1) {
                         if (event.repeatCount == 0) {
-                            binding.viewPager.currentItem = wrapIndex(binding.viewPager.currentItem, count, if (isLeft) -1 else 1)
-                            binding.viewPager.post { getCurrentFragment()?.focusContent(0) }
+                            val pager = binding.viewPager
+                            val target = wrapIndex(pager.currentItem, count, if (isLeft) -1 else 1)
+                            pager.currentItem = target
+                            val destination = getCurrentFragment()
+                            val request = tabFocusRequest.begin(target)
+                            pager.post {
+                                if (tabFocusRequest.consume(request, pager.currentItem,
+                                        hasWindowFocus() && !isFinishing && !isDestroyed &&
+                                            getCurrentFragment() === destination)) {
+                                    destination?.focusContent(0)
+                                }
+                            }
                         }
                         return true
                     }
@@ -168,12 +192,14 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         binding.insertEditMenu.setupMenu()
 
         binding.insertEditMenu.onSearchClosedListener = {
+            tabFocusRequest.cancel()
             getAllFragments().forEach {
                 it?.onSearchClosed()
             }
         }
 
         binding.insertEditMenu.onSearchTextChangedListener = { text ->
+            tabFocusRequest.cancel()
             getCurrentFragment()?.onSearchQueryChanged(text)
         }
 
@@ -216,6 +242,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {}
 
             override fun onPageSelected(position: Int) {
+                tabFocusRequest.cancel()
                 binding.insertEditTabsHolder.getTabAt(position)?.select()
                 getAllFragments().forEach {
                     it?.finishActMode()
