@@ -11,6 +11,7 @@ import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.databinding.ItemFilterContactSourceBinding
 import com.shomer.contacts.helpers.ExportAccounts
+import com.shomer.contacts.helpers.applyDpadFocusHighlight
 
 class FilterContactSourcesAdapter(
     val activity: SimpleActivity,
@@ -20,6 +21,18 @@ class FilterContactSourcesAdapter(
 ) : RecyclerView.Adapter<FilterContactSourcesAdapter.ViewHolder>() {
 
     private val selectedKeys = HashSet<String>()
+    private var counts = emptyMap<String, Int>()
+    private val countPayload = Any()
+
+    /** Keep adapter, row identities, selection and focus when the counts arrive. */
+    fun showCounts(updated: Map<String, Int>) {
+        val changed = contactSources.indices.filter {
+            val key = ExportAccounts.key(contactSources[it])
+            counts[key] != updated[key]
+        }
+        counts = updated
+        changed.forEach { notifyItemChanged(it, countPayload) }
+    }
 
     init {
         contactSources.forEach { source ->
@@ -51,6 +64,12 @@ class FilterContactSourcesAdapter(
         holder.bindView(contactSource)
     }
 
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it === countPayload }) {
+            holder.bindCount(contactSources[position])
+        } else super.onBindViewHolder(holder, position, payloads)
+    }
+
     override fun getItemCount() = contactSources.size
 
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -59,17 +78,26 @@ class FilterContactSourcesAdapter(
             ItemFilterContactSourceBinding.bind(itemView).apply {
                 filterContactSourceCheckbox.isChecked = isSelected
                 filterContactSourceCheckbox.setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), activity.getProperBackgroundColor())
-                val countText = if (contactSource.count >= 0) " (${contactSource.count})" else ""
-                val displayName = "${contactSource.publicName}$countText"
-                filterContactSourceCheckbox.text = displayName
-                filterContactSourceHolder.setOnClickListener { viewClicked(!isSelected, contactSource) }
+                bindCount(contactSource)
+                filterContactSourceCheckbox.isFocusable = false
+                filterContactSourceHolder.isFocusable = true
+                filterContactSourceHolder.applyDpadFocusHighlight()
+                filterContactSourceHolder.setOnClickListener {
+                    val current = bindingAdapterPosition
+                    if (current != RecyclerView.NO_POSITION && contactSources.getOrNull(current) === contactSource) {
+                        toggleItemSelection(ExportAccounts.key(contactSource) !in selectedKeys, contactSource, current)
+                    }
+                }
             }
 
             return itemView
         }
 
-        private fun viewClicked(select: Boolean, contactSource: ContactSource) {
-            toggleItemSelection(select, contactSource, adapterPosition)
+        fun bindCount(contactSource: ContactSource) {
+            val count = counts[ExportAccounts.key(contactSource)] ?: contactSource.count
+            val countText = if (count >= 0) " ($count)" else ""
+            ItemFilterContactSourceBinding.bind(itemView).filterContactSourceCheckbox.text =
+                "${contactSource.publicName}$countText"
         }
     }
 }
