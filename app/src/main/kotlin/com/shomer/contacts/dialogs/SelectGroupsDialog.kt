@@ -11,6 +11,8 @@ import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.databinding.DialogSelectGroupsBinding
 import com.shomer.contacts.databinding.ItemCheckboxBinding
 import com.shomer.contacts.databinding.ItemTextviewBinding
+import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.preserveInvisibleSelection
 
 class SelectGroupsDialog internal constructor(
     val activity: SimpleActivity,
@@ -21,7 +23,8 @@ class SelectGroupsDialog internal constructor(
     constructor(activity: SimpleActivity, selectedGroups: ArrayList<Group>, callback: (ArrayList<Group>) -> Unit) :
         this(activity, selectedGroups, { loaded -> ContactsHelper(activity).getStoredGroups { loaded(it) } }, callback)
 
-    private val initialGroupIds = selectedGroups.mapTo(HashSet()) { it.id }
+    private val originalSelection = selectedGroups.map { it.copy() }
+    private val initialGroupIds = originalSelection.mapTo(HashSet()) { it.id }
     private val binding = DialogSelectGroupsBinding.inflate(activity.layoutInflater)
     private val checkboxes = ArrayList<MyAppCompatCheckbox>()
     private var groups = ArrayList<Group>()
@@ -34,7 +37,7 @@ class SelectGroupsDialog internal constructor(
             activity.runOnUiThread {
                 if (!initialized && !activity.isFinishing && !activity.isDestroyed) {
                     initialized = true
-                    groups = snapshot
+                    groups = snapshot.filterTo(ArrayList()) { it.id != null }
                     initDialog()
                 }
             }
@@ -49,12 +52,18 @@ class SelectGroupsDialog internal constructor(
         addCreateNewGroupButton()
 
         activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok) { dialog, which -> dialogConfirmed() }
+            .setPositiveButton(org.fossify.commons.R.string.ok, null)
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this) { alertDialog ->
                     installOwnedDpadDialog(alertDialog, activity)
                     dialog = alertDialog
+                    alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { dialogConfirmed() }
+                    binding.root.post {
+                        if (alertDialog.isShowing && binding.root.isAttachedToWindow) {
+                            binding.dialogGroupsHolder.getChildAt(0)?.requestFocusFromTouch()
+                        }
+                    }
                 }
             }
     }
@@ -62,12 +71,15 @@ class SelectGroupsDialog internal constructor(
     private fun addGroupCheckbox(group: Group, checked: Boolean = group.id in initialGroupIds) {
         ItemCheckboxBinding.inflate(activity.layoutInflater, null, false).apply {
             checkboxes.add(itemCheckbox)
+            itemCheckboxHolder.isFocusable = true
+            itemCheckboxHolder.applyDpadFocusHighlight()
             itemCheckboxHolder.setOnClickListener {
                 itemCheckbox.toggle()
             }
 
             itemCheckbox.apply {
                 isChecked = checked
+                isFocusable = false
                 text = group.title
                 tag = group.id
                 setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), activity.getProperBackgroundColor())
@@ -82,6 +94,8 @@ class SelectGroupsDialog internal constructor(
             text = newGroup.title
             tag = newGroup.id
             setTextColor(activity.getProperTextColor())
+            isFocusable = true
+            applyDpadFocusHighlight()
             binding.dialogGroupsHolder.addView(this)
             setOnClickListener {
                 CreateNewGroupDialog(activity, ::addCreatedGroup)
@@ -90,7 +104,8 @@ class SelectGroupsDialog internal constructor(
     }
 
     internal fun addCreatedGroup(group: Group) {
-        if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed) return
+        if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed || group.id == null ||
+            groups.any { it.id == group.id }) return
         groups.add(group)
         binding.dialogGroupsHolder.removeViewAt(binding.dialogGroupsHolder.childCount - 1)
         addGroupCheckbox(group, checked = true)
@@ -98,14 +113,15 @@ class SelectGroupsDialog internal constructor(
     }
 
     private fun dialogConfirmed() {
-        val selectedGroups = ArrayList<Group>()
-        checkboxes.filter { it.isChecked }.forEach {
-            val groupId = it.tag as Long
-            groups.firstOrNull { it.id == groupId }?.apply {
-                selectedGroups.add(this)
-            }
+        val showing = dialog?.takeIf { it.isShowing } ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val visibleSelection = checkboxes.filter { it.isChecked }.mapNotNull { box ->
+            val groupId = box.tag as? Long ?: return@mapNotNull null
+            groups.firstOrNull { it.id == groupId }
         }
-
-        callback(selectedGroups)
+        val selected = preserveInvisibleSelection(originalSelection, groups, visibleSelection) { it.id }
+        dialog = null
+        showing.dismiss()
+        callback(selected)
     }
 }

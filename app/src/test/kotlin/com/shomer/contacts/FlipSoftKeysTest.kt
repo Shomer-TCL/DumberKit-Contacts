@@ -472,4 +472,24 @@ class FlipSoftKeysTest {
         ok.performClick()
         assertEquals(listOf("--02-29"), dates)
     }
+
+    @Test fun contactGroupPickerPreservesUnshownMembershipAndAcceptsVisibleDeselectionOnce() {
+        val activity = open(EditContactActivity::class.java)
+        val hidden = org.fossify.commons.models.contacts.Group(1L, "Unavailable")
+        val visible = org.fossify.commons.models.contacts.Group(2L, "Visible")
+        val received = mutableListOf<List<Long?>>()
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        com.shomer.contacts.dialogs.SelectGroupsDialog(activity, arrayListOf(hidden, visible),
+            { loaded -> loaded(arrayListOf(visible)) }) { groups ->
+            assertTrue(!dialog.isShowing)
+            received.add(groups.map { it.id })
+        }
+        dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val row = requireNotNull(dialog.findViewById<View>(R.id.item_checkbox_holder))
+        row.performClick()
+        val confirm = requireNotNull(dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE))
+        confirm.performClick()
+        confirm.performClick()
+        assertEquals(listOf(listOf(1L)), received)
+    }
 }
