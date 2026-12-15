@@ -841,7 +841,13 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     return false
                 }
                 val contact = getFocusedContact() ?: return false
-                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) sendSmsToContact(contact)
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
+                    val shown = list ?: return false
+                    sendSmsToContact(contact) {
+                        shown === getCurrentFragment()?.getListView() &&
+                            (shown.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.any { it === contact } == true
+                    }
+                }
                 return true
             }
         }

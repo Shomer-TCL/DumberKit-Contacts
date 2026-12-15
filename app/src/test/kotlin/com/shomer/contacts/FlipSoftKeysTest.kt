@@ -513,4 +513,36 @@ class FlipSoftKeysTest {
         val grid = requireNotNull(scrollableGrid(requireNotNull(dialog.window).decorView))
         assertEquals(49, grid.childCount)
     }
+
+    @Test fun conflictingTextDefaultsRequireExplicitChoiceAndStaleChoiceDoesNotCompose() {
+        val activity = open(SettingsActivity::class.java)
+        val first = org.fossify.commons.models.PhoneNumber("5550101", 2, "", "5550101", true)
+        val second = org.fossify.commons.models.PhoneNumber("5550102", 2, "", "5550102", true)
+        val chosen = mutableListOf<String>()
+        var current = true
+        fun openChoice(): androidx.appcompat.app.AlertDialog {
+            com.shomer.contacts.dialogs.showDetailTextNumberPicker(activity, listOf(first, second), { current }) { chosen.add(it) }
+            return ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        }
+        val firstDialog = openChoice()
+        assertTrue(chosen.isEmpty())
+        requireNotNull(firstDialog.findViewById<View>(1)).performClick()
+        assertEquals(listOf(second.value), chosen)
+        val secondDialog = openChoice()
+        current = false
+        requireNotNull(secondDialog.findViewById<View>(0)).performClick()
+        assertEquals(listOf(second.value), chosen)
+    }
+
+    @Test fun singleOrUniquePrimaryTextDestinationStillBypassesTheChooser() {
+        val activity = open(SettingsActivity::class.java)
+        val single = org.fossify.commons.models.PhoneNumber("5550103", 2, "", "5550103", false)
+        val primary = org.fossify.commons.models.PhoneNumber("5550104", 2, "", "5550104", true)
+        val chosen = mutableListOf<String>()
+        val previous = ShadowDialog.getLatestDialog()
+        com.shomer.contacts.dialogs.showDetailTextNumberPicker(activity, listOf(single), { true }) { chosen.add(it) }
+        com.shomer.contacts.dialogs.showDetailTextNumberPicker(activity, listOf(single, primary), { true }) { chosen.add(it) }
+        assertEquals(listOf(single.value, primary.value), chosen)
+        org.junit.Assert.assertSame(previous, ShadowDialog.getLatestDialog())
+    }
 }

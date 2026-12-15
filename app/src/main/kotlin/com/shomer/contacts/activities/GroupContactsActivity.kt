@@ -137,7 +137,11 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
                 }
 
                 KeyEvent.KEYCODE_POUND -> if (contact != null) {
-                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) sendSmsToContact(contact)
+                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
+                        sendSmsToContact(contact) {
+                            (binding.groupContactsList.adapter as? ContactsAdapter)?.contactItems?.any { it === contact } == true
+                        }
+                    }
                     return true
                 }
 

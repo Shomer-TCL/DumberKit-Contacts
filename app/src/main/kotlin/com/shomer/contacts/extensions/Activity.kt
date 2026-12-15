@@ -10,6 +10,7 @@ import java.io.File
 import androidx.core.content.FileProvider
 import org.fossify.commons.activities.BaseSimpleActivity
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
+import com.shomer.contacts.dialogs.showDetailTextNumberPicker
 import org.fossify.commons.extensions.getPublicContactSourceSync
 import org.fossify.commons.extensions.getVisibleContactSources
 import org.fossify.commons.extensions.hideKeyboard
@@ -134,20 +135,16 @@ fun SimpleActivity.callContact(contact: Contact) {
     }
 }
 
-fun SimpleActivity.sendSmsToContact(contact: Contact) {
+internal fun SimpleActivity.sendSmsToContact(contact: Contact, stillCurrent: () -> Boolean) {
     hideKeyboard()
-    val numbers = contact.phoneNumbers
-    val number = numbers.singleOrNull() ?: numbers.find { it.isPrimary }
-    when {
-        number != null -> launchSendSMSIntent(number.value)
-        numbers.isEmpty() -> toast(org.fossify.commons.R.string.no_phone_number_found)
-        else -> {
-            val items = ArrayList(numbers.mapIndexed { index, phoneNumber -> RadioItem(index, phoneNumber.value, phoneNumber.value) })
-            DpadRadioGroupDialog(this, items) {
-                launchSendSMSIntent(it as String)
-            }
-        }
+    val numbers = contact.phoneNumbers.map { it.copy() }
+    if (numbers.isEmpty()) {
+        toast(org.fossify.commons.R.string.no_phone_number_found)
+        return
     }
+    showDetailTextNumberPicker(this, numbers, {
+        stillCurrent() && contact.phoneNumbers == numbers
+    }) { launchSendSMSIntent(it) }
 }
 
 fun Activity.viewContact(contact: Contact) {

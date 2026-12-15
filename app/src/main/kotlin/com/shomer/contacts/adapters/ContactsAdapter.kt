@@ -239,7 +239,7 @@ class ContactsAdapter(
             setOnMenuItemClickListener { item ->
                 if (!stillOwnsRow()) return@setOnMenuItemClickListener false
                 when (item.itemId) {
-                    R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact)
+                    R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact, ::stillOwnsRow)
                     R.id.cab_add_to_favorites -> toggleFavorite(contact)
                     R.id.cab_edit -> activity.editContact(contact, config.mergeDuplicateContacts)
                     R.id.cab_share -> activity.shareContacts(arrayListOf(contact))
