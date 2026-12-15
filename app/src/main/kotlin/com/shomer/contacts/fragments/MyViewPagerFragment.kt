@@ -306,6 +306,10 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         }
     }
 
+    fun numberFormattingChanged() {
+        (innerBinding.fragmentList.adapter as? ContactsAdapter)?.notifyDataSetChanged()
+    }
+
     fun fontSizeChanged() {
         if (this is GroupsFragment) {
             (innerBinding.fragmentList.adapter as? GroupsAdapter)?.apply {

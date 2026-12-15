@@ -373,4 +373,28 @@ class FlipSoftKeysTest {
         assertEquals("demo+tag@example.test", editor.getStringExtra(com.shomer.contacts.helpers.KEY_EMAIL))
         org.junit.Assert.assertFalse(editor.hasExtra(org.fossify.commons.helpers.KEY_PHONE))
     }
+
+    @Test fun contactListSettingsToggleFilterAndFormattingIndependently() {
+        val activity = open(SettingsActivity::class.java)
+        fun snapshot() = activity.config.let {
+            com.shomer.contacts.helpers.ContactListDisplaySettings(it.showOnlyContactsWithNumbers, it.formatPhoneNumbers)
+        }
+        val original = snapshot()
+        val format = activity.findViewById<View>(R.id.settings_format_phone_numbers_holder)
+        val filter = activity.findViewById<View>(R.id.settings_show_only_contacts_with_numbers_holder)
+        try {
+            assertTrue(format.performClick())
+            val formatted = snapshot()
+            assertEquals(original.copy(formatNumbers = !original.formatNumbers), formatted)
+            assertEquals(com.shomer.contacts.helpers.ContactListDisplaySettings.Change(false, true), formatted.changeFrom(original))
+
+            assertTrue(filter.performClick())
+            val filtered = snapshot()
+            assertEquals(formatted.copy(onlyWithNumbers = !formatted.onlyWithNumbers), filtered)
+            assertEquals(com.shomer.contacts.helpers.ContactListDisplaySettings.Change(true, false), filtered.changeFrom(formatted))
+        } finally {
+            activity.config.showOnlyContactsWithNumbers = original.onlyWithNumbers
+            activity.config.formatPhoneNumbers = original.formatNumbers
+        }
+    }
 }

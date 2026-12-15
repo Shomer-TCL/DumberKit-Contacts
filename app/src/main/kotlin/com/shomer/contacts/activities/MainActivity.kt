@@ -67,6 +67,7 @@ import com.shomer.contacts.fragments.GroupsFragment
 import com.shomer.contacts.fragments.MyViewPagerFragment
 import com.shomer.contacts.helpers.ALL_TABS_MASK
 import com.shomer.contacts.helpers.ContactsChanges
+import com.shomer.contacts.helpers.ContactListDisplaySettings
 import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.helpers.ContactJumpLetters
@@ -154,6 +155,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     private var storedShowContactThumbnails = false
     private var storedShowPhoneNumbers = false
+    private var storedListDisplaySettings = ContactListDisplaySettings(false, false)
     private var storedStartNameWithSurname = false
     private var storedFontSize = 0
     private var storedShowTabs = 0
@@ -258,12 +260,20 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             }
         }
 
+        val listSettings = getContactListDisplaySettings()
+        val listSettingChange = listSettings.changeFrom(storedListDisplaySettings)
+        storedListDisplaySettings = listSettings
         if (werePermissionsHandled && !isFirstResume) {
             if (binding.viewPager.adapter == null) {
                 initFragments()
-            } else if (contactsChanged || ContactsChanges.pending) {
-                // coming back from a contact etc. reloads the list only if something changed meanwhile
-                refreshContacts(ALL_TABS_MASK)
+            } else {
+                if (listSettingChange.rebindNumbers) {
+                    getAllFragments().forEach { it?.numberFormattingChanged() }
+                }
+                if (contactsChanged || ContactsChanges.pending || listSettingChange.reloadRows) {
+                    // Read a fresh provider snapshot when the filter changed, even without contact edits.
+                    refreshContacts(ALL_TABS_MASK)
+                }
             }
         }
 
@@ -858,7 +868,12 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
+    private fun getContactListDisplaySettings() = config.let {
+        ContactListDisplaySettings(it.showOnlyContactsWithNumbers, it.formatPhoneNumbers)
+    }
+
     private fun storeStateVariables() {
+        storedListDisplaySettings = getContactListDisplaySettings()
         config.apply {
             storedShowContactThumbnails = showContactThumbnails
             storedShowPhoneNumbers = showPhoneNumbers

@@ -141,11 +141,10 @@ class SettingsActivity : SimpleActivity() {
         setupDpadNavigation()
     }
 
-    /** Keypad phones: clear focus highlight on every item, the first one focused on open, no dialpad button and private contacts options. */
+    /** Give keypad users a visible focus highlight and a first row to start on. */
     private fun setupDpadNavigation() {
         // the floating dialpad button doesn't exist in this app anymore
         binding.settingsShowDialpadButtonHolder.beGone()
-        // private contacts are always shared with the other apps, the option is hidden (see setupShowPrivateContacts)
 
         val items = ArrayList<View>()
         fun collect(view: View) {
