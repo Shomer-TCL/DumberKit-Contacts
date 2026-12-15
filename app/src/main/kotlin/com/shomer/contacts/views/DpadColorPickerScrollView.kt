@@ -16,6 +16,7 @@ import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import com.shomer.contacts.R
+import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 
 private const val SQUARE_STEPS = 16
@@ -42,6 +43,7 @@ class DpadColorPickerScrollView @JvmOverloads constructor(context: Context, attr
     private val saveRow by lazy { findViewById<View>(R.id.dpad_save_row_holder) }
 
     private var step = STEP_HUE
+    private val backPress = ReleaseKeyPress()
 
     // the dialog buttons are focused by default (newer Android moves the focus there once the window gets it)
     private var stepFocused = false
@@ -73,6 +75,7 @@ class DpadColorPickerScrollView @JvmOverloads constructor(context: Context, attr
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) backPress.cancel()
         if (hasWindowFocus && !stepFocused) {
             stepFocused = true
             post { activeView().requestFocus() }
@@ -86,6 +89,7 @@ class DpadColorPickerScrollView @JvmOverloads constructor(context: Context, attr
     }
 
     private fun showStep(newStep: Int) {
+        backPress.cancel()
         step = newStep
         title.setText(if (step == STEP_HUE) R.string.dpad_pick_color else R.string.dpad_pick_shade)
         // only the active part has a frame, so it's clear which one the arrows move
@@ -119,7 +123,7 @@ class DpadColorPickerScrollView @JvmOverloads constructor(context: Context, attr
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val focused = findFocus()
         if (event.keyCode == KeyEvent.KEYCODE_BACK && step != STEP_HUE) {
-            if (event.action == KeyEvent.ACTION_UP) {
+            if (backPress.handle(event)) {
                 showStep(step - 1)
             }
             return true
