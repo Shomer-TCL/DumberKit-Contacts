@@ -42,6 +42,7 @@
         </intent>
     </queries>
 
+    <!-- Opt out of OS backups and retain explicit exclusions for legacy backup and separate migration rules. -->
     <application
         android:name=".App"
         android:allowBackup="false"

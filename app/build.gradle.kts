@@ -161,7 +161,7 @@ dependencies {
     implementation(libs.androidx.swiperefreshlayout)
     implementation(libs.autofittextview)
     implementation(libs.ezvcard)
-    implementation("androidx.work:work-runtime:2.11.0")
+    implementation(libs.androidx.work.runtime)
     implementation(libs.indicatorfastscroll)
     implementation(libs.bundles.room)
     ksp(libs.androidx.room.compiler)
