@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.google.android.material.snackbar.Snackbar
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -85,6 +86,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private var isFirstResume = true
     private val refreshQueue = RefreshQueue()
     private val providerLoad = ProviderLoadDeadline()
+    private var providerWarning: Snackbar? = null
     private var focusTopBarOnStart = true
 
     /** Title of a group just created on the Groups tab, focused once the list is reloaded ("" = just the list). */
@@ -281,6 +283,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onDestroy() {
         providerLoad.cancel()
+        refreshQueue.close()
+        providerWarning?.dismiss()
+        providerWarning = null
         super.onDestroy()
         if (isContactsObserverRegistered) {
             contentResolver.unregisterContentObserver(contactsObserver)
@@ -1109,8 +1114,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         runOnUiThread { requestContactRefresh(refreshTabsMask) }
     }
 
-    private fun requestContactRefresh(refreshTabsMask: Int) {
-        if (isDestroyed || isFinishing || !refreshQueue.begin(refreshTabsMask)) return
+    private fun requestContactRefresh(requestedTabs: Int, allowTimeoutReplay: Boolean = true) {
+        if (isDestroyed || isFinishing) return
+        val attempt = refreshQueue.begin(requestedTabs, allowTimeoutReplay) ?: return
 
         if (binding.viewPager.adapter == null) {
             binding.viewPager.adapter = ViewPagerAdapter(this, tabsList, config.showTabs)
@@ -1123,22 +1129,47 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         pausedAnchor = null
         contactsChanged = false
         ContactsChanges.pending = false
-        val request = providerLoad.begin {
-            refreshQueue.complete()
-            contactsChanged = true
-            if (!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+        fun showProviderTimeout() {
+            if (providerWarning?.isShownOrQueued == true) return
+            providerWarning = Snackbar.make(binding.root, R.string.contacts_list_load_timed_out, Snackbar.LENGTH_INDEFINITE)
+                .also { warning ->
+                    findViewById<View>(R.id.dpad_softkey_bar)?.let { warning.setAnchorView(it) }
+                    warning.show()
+                }
+        }
+        fun warnIfTimedOut() {
+            if (refreshQueue.deadlineExpired(attempt)) {
+                contactsChanged = true
+                if (!isDestroyed && !isFinishing) showProviderTimeout()
+            }
+        }
+        val request = providerLoad.begin(::warnIfTimedOut)
+
+        fun completeRefresh() = refreshQueue.complete(attempt)?.also { result ->
+            providerLoad.finish(request)
+            if (restoreFocus && !result.publish && focusRequest == focusNavigation && pausedAnchor == null) pausedAnchor = anchor
+            if (result.refreshMask != 0 && !isDestroyed && !isFinishing) {
+                requestContactRefresh(result.refreshMask, result.nextTimeoutReplay)
+            }
         }
         ensureBackgroundThread {
-            val visibleSources = getVisibleContactSources()
-            ContactsHelper(this).getContacts { contacts ->
+            try {
+                val visibleSources = getVisibleContactSources()
+                ContactsHelper(this).getContacts { contacts ->
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (completeRefresh()?.publish == true) {
+                            providerWarning?.dismiss()
+                            providerWarning = null
+                            showContacts(contacts, visibleSources, attempt.mask, anchor, restoreFocus, focusRequest)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
                 runOnUiThread {
-                    if (!providerLoad.finish(request) || isDestroyed || isFinishing) return@runOnUiThread
-                    val pending = refreshQueue.complete()
-                    if (pending != 0) {
-                        if (restoreFocus && focusRequest == focusNavigation && pausedAnchor == null) pausedAnchor = anchor
-                        requestContactRefresh(refreshTabsMask or pending)
-                    } else {
-                        showContacts(contacts, visibleSources, refreshTabsMask, anchor, restoreFocus, focusRequest)
+                    if (!isDestroyed && !isFinishing) {
+                        warnIfTimedOut()
+                        completeRefresh()
                     }
                 }
             }

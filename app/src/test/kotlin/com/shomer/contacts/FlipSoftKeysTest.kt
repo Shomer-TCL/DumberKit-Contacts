@@ -338,4 +338,25 @@ class FlipSoftKeysTest {
         org.junit.Assert.assertNull(shadowOf(activity).nextStartedActivityForResult)
         org.junit.Assert.assertSame(before, photo.drawable)
     }
+
+    @Test fun mergedDetailTextPickerOffersBothExactNumbersAndIgnoresAStaleChoice() {
+        val activity = open(SettingsActivity::class.java)
+        val own = org.fossify.commons.models.PhoneNumber("+11 123456789", 1, "", "+11123456789", false)
+        val merged = org.fossify.commons.models.PhoneNumber("+22 123456789", 1, "", "+22123456789", false)
+        val displayed = com.shomer.contacts.helpers.detailPhoneNumbers(listOf(own), listOf(merged))
+        val choices = mutableListOf<String>()
+        var stillCurrent = true
+
+        fun openAndClickMergedRow() {
+            com.shomer.contacts.dialogs.showDetailTextNumberPicker(activity, displayed, { stillCurrent }) { choices += it }
+            val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            val row = dialog.findViewById<android.widget.RadioButton>(1)!!
+            assertEquals(merged.value, row.text.toString())
+            row.performClick()
+        }
+        openAndClickMergedRow()
+        stillCurrent = false
+        openAndClickMergedRow()
+        assertEquals(listOf(merged.value), choices)
+    }
 }

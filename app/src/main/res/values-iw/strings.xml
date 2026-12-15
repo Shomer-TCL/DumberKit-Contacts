@@ -84,4 +84,5 @@
     <string name="country">ארץ</string>
     <string name="structured_addresses">כתובות מובנות (מצב עריכה)</string>
     <string name="select_account">בחר חשבון</string>
+    <string name="contacts_list_load_timed_out">טעינת אנשי הקשר נמשכת זמן רב. אם הרשימה לא מתעדכנת, יש לפתוח את המסך מחדש.</string>
 </resources>

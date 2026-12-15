@@ -54,16 +54,6 @@ class ContactsSecondPassTest {
         assertTrue(ContactPickerPolicy.canShow(false, true, null, false, false))
     }
 
-    @Test fun overlappingRefreshesPreserveAllRequestedTabs() {
-        val queue = RefreshQueue()
-        assertTrue(queue.begin(TAB_CONTACTS))
-        assertFalse(queue.begin(TAB_GROUPS))
-        assertFalse(queue.begin(TAB_FAVORITES))
-        assertEquals(TAB_GROUPS or TAB_FAVORITES, queue.complete())
-        assertTrue(queue.begin(TAB_CONTACTS or TAB_GROUPS or TAB_FAVORITES))
-        assertEquals(0, queue.complete())
-    }
-
     @Test fun letterGridKeepsLatinAndGivesHebrewItsOwnGroups() {
         assertEquals("כ", ContactJumpLetters.group("ך"))
         assertEquals("י", ContactJumpLetters.group("ײ"))

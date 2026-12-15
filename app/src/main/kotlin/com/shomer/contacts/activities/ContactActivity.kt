@@ -33,7 +33,6 @@ import org.fossify.commons.extensions.getContrastColor
 import org.fossify.commons.extensions.getNameLetter
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.insetsController
-import org.fossify.commons.extensions.launchSendSMSIntent
 import org.fossify.commons.extensions.realScreenSize
 import org.fossify.commons.extensions.sendEmailIntent
 import org.fossify.commons.extensions.setNavigationBarAppearance
@@ -191,27 +190,6 @@ abstract class ContactActivity : SimpleActivity() {
 
     fun shareContact(contact: Contact) {
         shareContacts(arrayListOf(contact))
-    }
-
-    fun trySendSMS() {
-        val numbers = contact!!.phoneNumbers
-        if (numbers.size == 1) {
-            launchSendSMSIntent(numbers.first().value)
-        } else if (numbers.size > 1) {
-            val primaryNumber = numbers.find { it.isPrimary }
-            if (primaryNumber != null) {
-                launchSendSMSIntent(primaryNumber.value)
-            } else {
-                val items = ArrayList<RadioItem>()
-                numbers.forEachIndexed { index, phoneNumber ->
-                    items.add(RadioItem(index, phoneNumber.value, phoneNumber.value))
-                }
-
-                DpadRadioGroupDialog(this, items) {
-                    launchSendSMSIntent(it as String)
-                }
-            }
-        }
     }
 
     fun trySendEmail() {

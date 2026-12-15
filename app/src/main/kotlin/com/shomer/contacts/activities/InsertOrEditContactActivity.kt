@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.google.android.material.snackbar.Snackbar
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -58,6 +59,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private lateinit var visibleTabs: List<Int>
     private val refreshQueue = RefreshQueue()
     private val providerLoad = ProviderLoadDeadline()
+    private var providerWarning: Snackbar? = null
     private var isResolvingSelection = false
     private val selectionDeadline = ProviderLoadDeadline()
     private val tabFocusRequest = TabFocusRequest()
@@ -111,6 +113,9 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onDestroy() {
         providerLoad.cancel()
+        refreshQueue.close()
+        providerWarning?.dismiss()
+        providerWarning = null
         selectionDeadline.cancel()
         super.onDestroy()
     }
@@ -341,30 +346,60 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     )
 
     override fun refreshContacts(refreshTabsMask: Int) {
-        runOnUiThread refresh@{
-            if (isDestroyed || isFinishing || !refreshQueue.begin(refreshTabsMask)) return@refresh
-            if (binding.viewPager.adapter == null) {
-                binding.viewPager.adapter = ViewPagerAdapter(this, contactsFavoritesList, getTabsMask())
-            }
+        runOnUiThread { requestContactRefresh(refreshTabsMask) }
+    }
 
-            val mime = specialMimeType
-            val request = providerLoad.begin {
-                refreshQueue.complete()
-                if (!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+    private fun requestContactRefresh(requestedTabs: Int, allowTimeoutReplay: Boolean = true) {
+        if (isDestroyed || isFinishing) return
+        if (isSelectContactIntent && !hasPermission(PERMISSION_READ_CONTACTS)) {
+            toast(R.string.picker_read_permission_required)
+            finish()
+            return
+        }
+        val attempt = refreshQueue.begin(requestedTabs, allowTimeoutReplay) ?: return
+        if (binding.viewPager.adapter == null) {
+            binding.viewPager.adapter = ViewPagerAdapter(this, contactsFavoritesList, getTabsMask())
+        }
+
+        val mime = specialMimeType
+        val picker = isSelectContactIntent
+        fun showProviderTimeout() {
+            if (providerWarning?.isShownOrQueued == true) return
+            providerWarning = Snackbar.make(binding.root, R.string.contacts_list_load_timed_out, Snackbar.LENGTH_INDEFINITE)
+                .also { warning ->
+                    findViewById<View>(R.id.dpad_softkey_bar)?.let { warning.setAnchorView(it) }
+                    warning.show()
+                }
+        }
+        fun warnIfTimedOut() {
+            if (refreshQueue.deadlineExpired(attempt) && !isDestroyed && !isFinishing) {
+                showProviderTimeout()
             }
-            ensureBackgroundThread {
+        }
+        val request = providerLoad.begin(::warnIfTimedOut)
+
+        fun completeRefresh() = refreshQueue.complete(attempt)?.also { result ->
+            providerLoad.finish(request)
+            if (result.refreshMask != 0 && !isDestroyed && !isFinishing) {
+                requestContactRefresh(result.refreshMask, result.nextTimeoutReplay)
+            }
+        }
+        ensureBackgroundThread {
+            try {
                 val sources = getVisibleContactSources()
                 ContactsHelper(this).getContacts { result ->
                     val contacts = result.filterTo(ArrayList()) { contact ->
-                        ContactPickerPolicy.canShow(isSelectContactIntent, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
+                        ContactPickerPolicy.canShow(picker, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
                     }
                     runOnUiThread publish@{
-                        if (!providerLoad.finish(request) || isDestroyed || isFinishing) return@publish
-                        val pending = refreshQueue.complete()
-                        if (pending != 0) {
-                            refreshContacts(refreshTabsMask or pending)
+                        if (isDestroyed || isFinishing || completeRefresh()?.publish != true) return@publish
+                        if (picker && !hasPermission(PERMISSION_READ_CONTACTS)) {
+                            toast(R.string.picker_read_permission_required)
+                            finish()
                             return@publish
                         }
+                        providerWarning?.dismiss()
+                        providerWarning = null
                         val placeholder = when (mime) {
                             Email.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_emails)
                             Phone.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_phone_numbers)
@@ -372,13 +407,20 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                         }
                         val panes = listOf(TAB_CONTACTS to R.id.contacts_fragment, TAB_FAVORITES to R.id.favorites_fragment)
                         panes.forEach { (tab, id) ->
-                            if (refreshTabsMask and tab != 0) {
+                            if (attempt.mask and tab != 0) {
                                 findViewById<MyViewPagerFragment<*>>(id)?.apply {
                                     skipHashComparing = true
                                     refreshContacts(contacts, placeholder, sources)
                                 }
                             }
                         }
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        warnIfTimedOut()
+                        completeRefresh()
                     }
                 }
             }

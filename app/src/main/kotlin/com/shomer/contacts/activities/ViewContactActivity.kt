@@ -32,6 +32,7 @@ import com.shomer.contacts.R
 import com.shomer.contacts.databinding.*
 import com.shomer.contacts.dialogs.ChooseSocialDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
+import com.shomer.contacts.dialogs.showDetailTextNumberPicker
 import com.shomer.contacts.extensions.*
 import com.shomer.contacts.dpad.isMenuKey
 import com.shomer.contacts.dpad.ReleaseKeyPress
@@ -58,7 +59,6 @@ open class ViewContactActivity : ContactActivity() {
     private val binding by viewBinding(ActivityViewContactBinding::inflate)
 
     companion object {
-        private const val COMPARABLE_PHONE_NUMBER_LENGTH = 9
         private const val ARROW_FOCUS_WINDOW_MS = 300L
         private const val DPAD_DIVIDER_TAG = "dpad_divider"
         private const val DPAD_DIVIDER_COLOR = 0x33808080
@@ -206,8 +206,6 @@ open class ViewContactActivity : ContactActivity() {
 
         binding.contactScrollview.beVisible()
         setupViewContact()
-        binding.contactSendSms.beVisibleIf(contact!!.phoneNumbers.isNotEmpty())
-        binding.contactStartCall.beVisibleIf(contact!!.phoneNumbers.isNotEmpty())
         binding.contactSendEmail.beVisibleIf(contact!!.emails.isNotEmpty())
 
         if (contact!!.photoUri.isEmpty() && contact!!.photo == null) {
@@ -243,8 +241,22 @@ open class ViewContactActivity : ContactActivity() {
             it.applyColorFilter(textColor)
         }
 
-        binding.contactSendSms.setOnClickListener { trySendSMS() }
-        binding.contactStartCall.setOnClickListener { tryInitiateCall(contact!!) { startCallIntent(it) } }
+        binding.contactSendSms.setOnClickListener {
+            val displayed = fullContact ?: return@setOnClickListener
+            val numbers = displayed.phoneNumbers
+            showDetailTextNumberPicker(this, numbers, { stillDisplayingNumbers(displayed, numbers) }) {
+                launchSendSMSIntent(it)
+            }
+        }
+        binding.contactStartCall.setOnClickListener {
+            val displayed = fullContact ?: return@setOnClickListener
+            val numbers = displayed.phoneNumbers
+            if (numbers.isNotEmpty()) {
+                tryInitiateCall(displayed) { selected ->
+                    if (stillDisplayingNumbers(displayed, numbers)) startCallIntent(selected)
+                }
+            }
+        }
         binding.contactSendEmail.setOnClickListener { trySendEmail() }
 
         binding.contactSendSms.setOnLongClickListener { toast(org.fossify.commons.R.string.send_sms); true; }
@@ -584,46 +596,15 @@ open class ViewContactActivity : ContactActivity() {
         binding.contactNameImage.beInvisibleIf(binding.contactName.isGone())
     }
 
+    private fun stillDisplayingNumbers(displayed: Contact, numbers: List<PhoneNumber>) =
+        !isDestroyed && !isFinishing && !deleteGate.active && fullContact === displayed && displayed.phoneNumbers == numbers
+
     private fun setupPhoneNumbers() {
-        var phoneNumbers = contact!!.phoneNumbers.toMutableSet() as LinkedHashSet<PhoneNumber>
-
-        if (mergeDuplicate) {
-            duplicateContacts.forEach {
-                phoneNumbers.addAll(it.phoneNumbers)
-            }
-        }
-
-        if (duplicateInitialized) {
-            val contactDefaultsNumbers = contact!!.phoneNumbers.filter { it.isPrimary }
-            val duplicateContactsDefaultNumbers = duplicateContacts.flatMap { it.phoneNumbers }.filter { it.isPrimary }
-            val defaultNumbers = (contactDefaultsNumbers + duplicateContactsDefaultNumbers).toSet()
-
-            if (defaultNumbers.size > 1 && defaultNumbers.distinctBy { it.normalizedNumber }.size > 1) {
-                phoneNumbers.forEach { it.isPrimary = false }
-            } else if (defaultNumbers.size == 1) {
-                if (mergeDuplicate) {
-                    val defaultNumber = defaultNumbers.first()
-                    val candidate = phoneNumbers.find { it.normalizedNumber == defaultNumber.normalizedNumber && !it.isPrimary }
-                    candidate?.isPrimary = true
-                } else {
-                    duplicateContactsDefaultNumbers.forEach { defaultNumber ->
-                        val candidate = phoneNumbers.find { it.normalizedNumber == defaultNumber.normalizedNumber && !it.isPrimary }
-                        candidate?.isPrimary = true
-                    }
-                }
-            }
-        }
-
-        phoneNumbers = phoneNumbers.distinctBy {
-            if (it.normalizedNumber.length >= COMPARABLE_PHONE_NUMBER_LENGTH) {
-                it.normalizedNumber.substring(it.normalizedNumber.length - COMPARABLE_PHONE_NUMBER_LENGTH)
-            } else {
-                it.normalizedNumber
-            }
-        }.toMutableSet() as LinkedHashSet<PhoneNumber>
-
-        phoneNumbers = phoneNumbers.sortedBy { it.type }.toMutableSet() as LinkedHashSet<PhoneNumber>
-        fullContact!!.phoneNumbers = phoneNumbers.toMutableList() as ArrayList<PhoneNumber>
+        val displayed = fullContact ?: return
+        val own = contact?.phoneNumbers ?: return
+        val merged = if (mergeDuplicate) duplicateContacts.flatMap { it.phoneNumbers } else emptyList()
+        val phoneNumbers = detailPhoneNumbers(own, merged)
+        displayed.phoneNumbers = ArrayList(phoneNumbers)
         binding.contactNumbersHolder.removeAllViews()
 
         if (phoneNumbers.isNotEmpty() && showFields and SHOW_PHONE_NUMBERS_FIELD != 0) {
@@ -668,11 +649,9 @@ open class ViewContactActivity : ContactActivity() {
             binding.contactNumbersHolder.beGone()
         }
 
-        // make sure the Call and SMS buttons are visible if any phone number is shown
-        if (phoneNumbers.isNotEmpty()) {
-            binding.contactSendSms.beVisible()
-            binding.contactStartCall.beVisible()
-        }
+        // The keypad fallback and action row use the same targets as the displayed number list.
+        binding.contactSendSms.beVisibleIf(phoneNumbers.isNotEmpty())
+        binding.contactStartCall.beVisibleIf(phoneNumbers.isNotEmpty())
     }
 
     // a contact cannot have different emails per contact source. Such contacts are handled as separate ones, not duplicates of each other
