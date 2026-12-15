@@ -21,7 +21,8 @@ class CustomLabelDialog(val activity: BaseSimpleActivity, val callback: (label: 
                     alertDialog.showKeyboard(binding.customLabelEdittext)
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val label = binding.customLabelEdittext.value
-                        if (label.isEmpty()) {
+                        if (label.isBlank()) {
+                            binding.customLabelEdittext.requestFocus()
                             activity.toast(org.fossify.commons.R.string.empty_name)
                             return@setOnClickListener
                         }

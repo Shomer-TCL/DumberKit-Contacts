@@ -158,6 +158,28 @@ class FlipSoftKeysTest {
         assertEquals((from + 1) % count, pager.currentItem)
     }
 
+    @Test fun invalidCustomLabelKeepsDialogOpenAndReturnsFocusToEditor() {
+        val activity = open(SettingsActivity::class.java)
+        val submitted = arrayListOf<String>()
+        com.shomer.contacts.dialogs.CustomLabelDialog(activity) { submitted.add(it) }
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val input = dialog.findViewById<android.widget.EditText>(R.id.custom_label_edittext)!!
+        val confirm = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+
+        input.setText("   ")
+        confirm.isFocusableInTouchMode = true
+        assertTrue("precondition: focus moved to OK", confirm.requestFocus())
+        assertTrue(confirm.performClick())
+        assertTrue(dialog.isShowing)
+        assertTrue(submitted.isEmpty())
+        assertTrue("invalid label should return focus to its editor", input.isFocused)
+
+        input.setText("Office")
+        assertTrue(confirm.performClick())
+        assertEquals(listOf("Office"), submitted)
+        assertTrue(!dialog.isShowing)
+    }
+
     @Test fun emptyVisibleTabDraftStaysOpenUntilCorrected() {
         val activity = open(SettingsActivity::class.java)
         val original = org.fossify.commons.helpers.TAB_CONTACTS
