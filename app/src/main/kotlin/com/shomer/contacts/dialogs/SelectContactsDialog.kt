@@ -1,6 +1,7 @@
 package com.shomer.contacts.dialogs
 
 import android.view.KeyEvent
+import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.reddit.indicatorfastscroll.FastScrollItemIndicator
@@ -12,6 +13,7 @@ import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.SelectContactsAdapter
 import com.shomer.contacts.databinding.DialogSelectContactBinding
 import com.shomer.contacts.dpad.installOwnedDpadDialog
+import com.shomer.contacts.dpad.PickerSideNavigation
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ContactSelection
 import com.shomer.contacts.helpers.focusItem
@@ -111,24 +113,28 @@ class SelectContactsDialog(
         }
     }
 
-    /** Right from any row jumps to Save (or Cancel), left from there back to the row. */
+    /** Move toward the visible side actions, then back to the same list row. */
     private fun handleSideKeys(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false
         val list = binding.selectContactList
-        val onSide = binding.selectContactSave.isFocused || binding.selectContactCancel.isFocused
-        val target = when {
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && list.hasFocus() -> if (allowSelectMultiple && visibleContacts.isNotEmpty())
-                binding.selectContactSave else binding.selectContactCancel
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && onSide -> return true
-            keyCode == KeyEvent.KEYCODE_DPAD_LEFT && onSide -> null
-            else -> return false
-        }
-
+        val step = PickerSideNavigation.step(
+            physicalLeft = keyCode == KeyEvent.KEYCODE_DPAD_LEFT,
+            rtl = binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+            inList = list.hasFocus(),
+            onAction = binding.selectContactSave.isFocused || binding.selectContactCancel.isFocused,
+            hasRows = visibleContacts.isNotEmpty(),
+        )
+        if (step == PickerSideNavigation.Step.PASS) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (target != null) {
-                lastListPosition = list.focusedAdapterPosition().coerceAtLeast(0)
-                target.requestFocus()
-            } else {
-                list.focusItem(lastListPosition)
+            when (step) {
+                PickerSideNavigation.Step.TO_ACTION -> {
+                    lastListPosition = list.focusedAdapterPosition().coerceAtLeast(0)
+                    val target = if (allowSelectMultiple && visibleContacts.isNotEmpty())
+                        binding.selectContactSave else binding.selectContactCancel
+                    target.requestFocus()
+                }
+                PickerSideNavigation.Step.TO_LIST -> list.focusItem(lastListPosition)
+                else -> Unit
             }
         }
         return true
