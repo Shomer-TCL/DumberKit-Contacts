@@ -28,6 +28,7 @@ import com.shomer.contacts.dialogs.FilterContactSourcesDialog
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.dpad.GridTabNavigation
+import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.TabFocusRequest
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.extensions.config
@@ -142,7 +143,8 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
      * (inside a favorites grid only from its first or last column); Up/Down move exactly one row.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) tabFocusRequest.cancel()
+        val freshPress = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
+        if (freshPress) tabFocusRequest.cancel()
         val focused = currentFocus
         val list = getCurrentFragment()?.getListView()
         if (event.action == KeyEvent.ACTION_DOWN && focused != null && list != null && list.findContainingItemView(focused) != null) {
@@ -163,9 +165,13 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
                     val canLeaveGrid = gridStep != GridTabNavigation.Step.WITHIN_ROW
                     val count = binding.viewPager.adapter?.count ?: 0
                     if (canLeaveGrid && count > 1) {
-                        if (event.repeatCount == 0) {
+                        if (freshPress) {
                             val pager = binding.viewPager
-                            val target = wrapIndex(pager.currentItem, count, if (isLeft) -1 else 1)
+                            val delta = GridTabNavigation.indexDelta(
+                                left = isLeft,
+                                rtl = binding.insertEditTabsHolder.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+                            )
+                            val target = wrapIndex(pager.currentItem, count, delta)
                             pager.currentItem = target
                             val destination = getCurrentFragment()
                             val request = tabFocusRequest.begin(target)

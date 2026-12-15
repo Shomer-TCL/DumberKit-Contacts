@@ -34,4 +34,15 @@ class GridTabNavigationTest {
 
     private fun step(position: Int, count: Int, left: Boolean = false, rtl: Boolean = false) =
         GridTabNavigation.horizontalStep(position, count, spanCount = 3, left, rtl)
+
+    @Test fun threeTabsUseTheSameVisualDirectionAsGridRows() {
+        assertEquals(-1, GridTabNavigation.indexDelta(left = true, rtl = false))
+        assertEquals(1, GridTabNavigation.indexDelta(left = false, rtl = false))
+        assertEquals(1, GridTabNavigation.indexDelta(left = true, rtl = true))
+        assertEquals(-1, GridTabNavigation.indexDelta(left = false, rtl = true))
+        // The middle tab must approach opposite neighbors under mirrored layouts;
+        // with only two tabs, wrapping could mask this bug.
+        assertEquals(0, 1 + GridTabNavigation.indexDelta(left = true, rtl = false))
+        assertEquals(2, 1 + GridTabNavigation.indexDelta(left = true, rtl = true))
+    }
 }

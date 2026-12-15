@@ -619,7 +619,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
     private var tabSwitchGeneration = 0L
 
     private fun switchTab(delta: Int): Boolean {
-        // wraps round: right on the last tab goes to the first, left on the first to the last
+        // Wrap between the first and last logical tabs in either direction.
         val count = binding.viewPager.adapter?.count ?: 0
         if (count < 2) {
             return true
@@ -771,7 +771,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                 if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
                     return true
                 }
-                return switchTab(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                return switchTab(GridTabNavigation.indexDelta(
+                    left = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT,
+                    rtl = binding.mainTabsHolder.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+                ))
             }
 
             KeyEvent.KEYCODE_DPAD_UP -> {
