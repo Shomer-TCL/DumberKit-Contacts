@@ -76,6 +76,32 @@ class FlipSoftKeysTest {
         a.window.callback.dispatchKeyEvent(KeyEvent(down, t, action, code, repeat))
     }
 
+    @Test fun creatingGroupDoesNotChangeContactMembershipUntilPickerIsConfirmed() {
+        val activity = open(EditContactActivity::class.java)
+        val existing = org.fossify.commons.models.contacts.Group(1L, "Existing")
+        val created = org.fossify.commons.models.contacts.Group(2L, "Created")
+        val original = arrayListOf(existing)
+        var confirmed: List<org.fossify.commons.models.contacts.Group>? = null
+
+        fun openPicker() = com.shomer.contacts.dialogs.SelectGroupsDialog(
+            activity, original, { onLoaded -> onLoaded(arrayListOf(existing)) }
+        ) { confirmed = it }
+
+        openPicker().addCreatedGroup(created)
+        var dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(existing), original)
+        assertEquals(null, confirmed)
+
+        openPicker().addCreatedGroup(created)
+        dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf(existing), original)
+        assertEquals(listOf(existing, created), confirmed)
+    }
+
     @Test fun menuLabelOnlyWhereLeftKeyOpensMenu() {
         assertEquals("Menu", open(MainActivity::class.java).findViewById<TextView>(R.id.dpad_softkey_left).text.toString())
         assertEquals("", open(SettingsActivity::class.java).findViewById<TextView>(R.id.dpad_softkey_left).text.toString())

@@ -12,15 +12,24 @@ import com.shomer.contacts.databinding.DialogSelectGroupsBinding
 import com.shomer.contacts.databinding.ItemCheckboxBinding
 import com.shomer.contacts.databinding.ItemTextviewBinding
 
-class SelectGroupsDialog(val activity: SimpleActivity, val selectedGroups: ArrayList<Group>, val callback: (newGroups: ArrayList<Group>) -> Unit) {
+class SelectGroupsDialog internal constructor(
+    val activity: SimpleActivity,
+    selectedGroups: ArrayList<Group>,
+    loadGroups: ((ArrayList<Group>) -> Unit) -> Unit,
+    val callback: (newGroups: ArrayList<Group>) -> Unit
+) {
+    constructor(activity: SimpleActivity, selectedGroups: ArrayList<Group>, callback: (ArrayList<Group>) -> Unit) :
+        this(activity, selectedGroups, { loaded -> ContactsHelper(activity).getStoredGroups { loaded(it) } }, callback)
+
+    private val initialGroupIds = selectedGroups.mapTo(HashSet()) { it.id }
     private val binding = DialogSelectGroupsBinding.inflate(activity.layoutInflater)
     private val checkboxes = ArrayList<MyAppCompatCheckbox>()
     private var groups = ArrayList<Group>()
     private var dialog: AlertDialog? = null
 
     init {
-        ContactsHelper(activity).getStoredGroups {
-            groups = it
+        loadGroups {
+            groups = ArrayList(it)
             activity.runOnUiThread {
                 initDialog()
             }
@@ -45,7 +54,7 @@ class SelectGroupsDialog(val activity: SimpleActivity, val selectedGroups: Array
             }
     }
 
-    private fun addGroupCheckbox(group: Group) {
+    private fun addGroupCheckbox(group: Group, checked: Boolean = group.id in initialGroupIds) {
         ItemCheckboxBinding.inflate(activity.layoutInflater, null, false).apply {
             checkboxes.add(itemCheckbox)
             itemCheckboxHolder.setOnClickListener {
@@ -53,7 +62,7 @@ class SelectGroupsDialog(val activity: SimpleActivity, val selectedGroups: Array
             }
 
             itemCheckbox.apply {
-                isChecked = selectedGroups.contains(group)
+                isChecked = checked
                 text = group.title
                 tag = group.id
                 setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), activity.getProperBackgroundColor())
@@ -70,15 +79,17 @@ class SelectGroupsDialog(val activity: SimpleActivity, val selectedGroups: Array
             setTextColor(activity.getProperTextColor())
             binding.dialogGroupsHolder.addView(this)
             setOnClickListener {
-                CreateNewGroupDialog(activity) {
-                    selectedGroups.add(it)
-                    groups.add(it)
-                    binding.dialogGroupsHolder.removeViewAt(binding.dialogGroupsHolder.childCount - 1)
-                    addGroupCheckbox(it)
-                    addCreateNewGroupButton()
-                }
+                CreateNewGroupDialog(activity, ::addCreatedGroup)
             }
         }
+    }
+
+    internal fun addCreatedGroup(group: Group) {
+        if (dialog?.isShowing != true || activity.isFinishing || activity.isDestroyed) return
+        groups.add(group)
+        binding.dialogGroupsHolder.removeViewAt(binding.dialogGroupsHolder.childCount - 1)
+        addGroupCheckbox(group, checked = true)
+        addCreateNewGroupButton()
     }
 
     private fun dialogConfirmed() {
