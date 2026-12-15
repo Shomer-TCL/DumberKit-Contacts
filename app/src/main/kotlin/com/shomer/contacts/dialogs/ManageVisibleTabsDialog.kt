@@ -13,7 +13,7 @@ import com.shomer.contacts.extensions.config
 import org.fossify.commons.extensions.toast
 import androidx.appcompat.app.AlertDialog
 
-class ManageVisibleTabsDialog(val activity: BaseSimpleActivity) {
+class ManageVisibleTabsDialog(val activity: BaseSimpleActivity, private val onSaved: () -> Unit = {}) {
     private var view = activity.layoutInflater.inflate(R.layout.dialog_manage_visible_tabs, null)
     private val tabs = LinkedHashMap<Int, Int>()
 
@@ -56,6 +56,7 @@ class ManageVisibleTabsDialog(val activity: BaseSimpleActivity) {
         }
 
         activity.config.showTabs = result
+        onSaved()
         return true
     }
 }

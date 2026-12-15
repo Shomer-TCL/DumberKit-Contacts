@@ -24,6 +24,7 @@ import com.shomer.contacts.dialogs.ManageAutoBackupsDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.dialogs.ManageVisibleTabsDialog
 import com.shomer.contacts.extensions.*
+import com.shomer.contacts.helpers.tabsList
 import com.shomer.contacts.helpers.PendingExportSources
 import com.shomer.contacts.helpers.VcfExporter
 import com.shomer.contacts.helpers.VCardImportJobs
@@ -187,7 +188,7 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupManageShownTabs() {
         binding.settingsManageShownTabsHolder.setOnClickListener {
-            ManageVisibleTabsDialog(this)
+            ManageVisibleTabsDialog(this) { binding.settingsDefaultTab.text = getDefaultTabText() }
         }
     }
 
@@ -199,17 +200,24 @@ class SettingsActivity : SimpleActivity() {
                 RadioItem(TAB_FAVORITES, getString(org.fossify.commons.R.string.favorites_tab)),
                 RadioItem(TAB_GROUPS, getString(org.fossify.commons.R.string.groups_tab)),
                 RadioItem(TAB_LAST_USED, getString(org.fossify.commons.R.string.last_used_tab))
-            )
+            ).filterTo(ArrayList()) { it.id == TAB_LAST_USED || config.showTabs and it.id != 0 }
 
-            DpadRadioGroupDialog(this@SettingsActivity, items, config.defaultTab) {
+            DpadRadioGroupDialog(this@SettingsActivity, items, effectiveDefaultTab()) {
                 config.defaultTab = it as Int
                 binding.settingsDefaultTab.text = getDefaultTabText()
             }
         }
     }
 
+    private fun effectiveDefaultTab(): Int {
+        val saved = config.defaultTab
+        if (saved == TAB_LAST_USED) return saved
+        val visible = tabsList.filter { config.showTabs and it != 0 }
+        return saved.takeIf { it in visible } ?: visible.firstOrNull() ?: TAB_LAST_USED
+    }
+
     private fun getDefaultTabText() = getString(
-        when (baseConfig.defaultTab) {
+        when (effectiveDefaultTab()) {
             TAB_CONTACTS -> org.fossify.commons.R.string.contacts_tab
             TAB_FAVORITES -> org.fossify.commons.R.string.favorites_tab
             TAB_GROUPS -> org.fossify.commons.R.string.groups_tab

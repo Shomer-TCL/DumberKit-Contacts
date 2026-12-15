@@ -158,6 +158,28 @@ class FlipSoftKeysTest {
         assertEquals((from + 1) % count, pager.currentItem)
     }
 
+    @Test fun defaultTabPickerOnlyOffersVisibleTabsAndShowsActualFallback() {
+        val activity = open(SettingsActivity::class.java)
+        val favorites = org.fossify.commons.helpers.TAB_FAVORITES
+        val groups = org.fossify.commons.helpers.TAB_GROUPS
+        activity.config.showTabs = favorites or groups
+        activity.config.defaultTab = groups
+        assertTrue(activity.findViewById<View>(R.id.settings_manage_shown_tabs_holder).performClick())
+        val visible = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        visible.findViewById<android.widget.CompoundButton>(R.id.manage_visible_tabs_groups)!!.isChecked = false
+        assertTrue(visible.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick())
+
+        val favoritesLabel = activity.getString(org.fossify.commons.R.string.favorites_tab)
+        assertEquals(favoritesLabel, activity.findViewById<TextView>(R.id.settings_default_tab).text.toString())
+        assertEquals(groups, activity.config.defaultTab)
+        assertTrue(activity.findViewById<View>(R.id.settings_default_tab_holder).performClick())
+        val picker = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val options = picker.findViewById<android.widget.RadioGroup>(org.fossify.commons.R.id.dialog_radio_group)!!
+        assertEquals(2, options.childCount)
+        assertEquals(favoritesLabel, (options.getChildAt(0) as android.widget.RadioButton).text.toString())
+        assertTrue((options.getChildAt(0) as android.widget.RadioButton).isChecked)
+    }
+
     @Test fun socialPickerSortsItsRowsWithoutReorderingCallerActions() {
         val activity = open(SettingsActivity::class.java)
         val later = org.fossify.commons.models.contacts.SocialAction(1, 2, "Later", "test/type", 1L, "invalid.example")
