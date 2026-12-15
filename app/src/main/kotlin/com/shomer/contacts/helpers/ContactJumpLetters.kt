@@ -1,5 +1,7 @@
 package com.shomer.contacts.helpers
 
+import java.text.Normalizer
+
 internal object ContactJumpLetters {
     const val OTHER = "#"
     private fun normalized(c: Char) = when (c) {
@@ -10,7 +12,8 @@ internal object ContactJumpLetters {
         'ץ' -> 'צ'
         'װ', 'ױ' -> 'ו'
         'ײ' -> 'י'
-        else -> c.uppercaseChar()
+        // The keypad only has A–Z: É and E + an accent must jump to the same cell.
+        else -> Normalizer.normalize(c.toString(), Normalizer.Form.NFD).first().uppercaseChar()
     }
 
     fun group(initial: String): String {
