@@ -11,6 +11,7 @@ import android.widget.TextView
 import com.shomer.contacts.activities.EditContactActivity
 import com.shomer.contacts.activities.MainActivity
 import com.shomer.contacts.activities.SettingsActivity
+import com.shomer.contacts.dialogs.SelectContactsDialog
 import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.helpers.tabsList
@@ -24,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /**
@@ -128,6 +130,20 @@ class FlipSoftKeysTest {
         assertEquals(from, pager.currentItem)
         assertTrue(right(0, 0))
         assertEquals((from + 1) % count, pager.currentItem)
+    }
+
+    @Test fun emptyContactSelectionStartsOnCancelWithoutSubmitting() {
+        val activity = open(SettingsActivity::class.java)
+        var submitted = false
+        SelectContactsDialog(activity, arrayListOf(), true, false, selectContacts = arrayListOf()) { _, _ ->
+            submitted = true
+        }
+        val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val cancel = dialog.findViewById<View>(R.id.select_contact_cancel)
+        assertTrue("empty selection should focus the Cancel action", cancel.isFocused)
+        assertTrue(cancel.performClick())
+        assertTrue("Cancel closes without applying contact changes", !dialog.isShowing && !submitted)
     }
 
     @Test fun barAddedOncePerScreen() {

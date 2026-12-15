@@ -73,7 +73,15 @@ class SelectContactsDialog(
         builder.apply {
             activity.setupDialogStuff(binding.root, this) { alertDialog ->
                 dialog = alertDialog
-                binding.selectContactList.post { binding.selectContactList.focusItem(0) }
+                binding.root.post {
+                    if (!alertDialog.isShowing || !binding.root.isAttachedToWindow) return@post
+                    if (allContacts.isEmpty()) {
+                        // An empty list has no first row. Put keypad users on the safe exit, not Save.
+                        binding.selectContactCancel.requestFocusFromTouch()
+                    } else {
+                        binding.selectContactList.focusItem(0)
+                    }
+                }
                 alertDialog.setOnKeyListener { _, keyCode, event -> handleSideKeys(keyCode, event) }
             }
         }
