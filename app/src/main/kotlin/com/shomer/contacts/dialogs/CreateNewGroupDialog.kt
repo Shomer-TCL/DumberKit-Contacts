@@ -43,6 +43,7 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
                         val name = binding.groupName.value
                         if (name.isEmpty()) {
                             activity.toast(org.fossify.commons.R.string.empty_name)
+                            binding.groupName.requestFocus()
                             return@OnClickListener
                         }
 

@@ -70,6 +70,43 @@ class FlipSoftKeysTest {
     @Test fun settings() = shot(open(SettingsActivity::class.java), "settings")
     @Test fun newContact() = shot(open(EditContactActivity::class.java), "new-contact")
 
+    @Test fun blankGroupCreationReturnsFocusToTheNameWithoutSubmitting() {
+        val activity = open(EditContactActivity::class.java)
+        var callbacks = 0
+        com.shomer.contacts.dialogs.CreateNewGroupDialog(activity) { callbacks++ }
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        checkNotNull(dialog.findViewById<android.widget.EditText>(R.id.group_name)).setText("")
+        assertGroupNameCanBeCorrected(dialog, R.id.group_name)
+        assertEquals(0, callbacks)
+        dialog.dismiss()
+    }
+
+    @Test fun rejectedGroupRenameReturnsFocusBeforeSubmitting() {
+        val activity = open(EditContactActivity::class.java)
+        var callbacks = 0
+        com.shomer.contacts.dialogs.RenameGroupDialog(
+            activity, org.fossify.commons.models.contacts.Group(1L, "Synthetic group")
+        ) { callbacks++ }
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val input = checkNotNull(dialog.findViewById<android.widget.EditText>(R.id.rename_group_title))
+        for (invalid in listOf("  ", "not/a/name")) {
+            input.setText(invalid)
+            assertGroupNameCanBeCorrected(dialog, R.id.rename_group_title)
+        }
+        assertEquals(0, callbacks)
+        dialog.dismiss()
+    }
+
+    private fun assertGroupNameCanBeCorrected(dialog: androidx.appcompat.app.AlertDialog, editorId: Int) {
+        val ok = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+        ok.isFocusableInTouchMode = true
+        assertTrue(ok.requestFocus())
+        assertTrue(ok.performClick())
+        assertTrue(dialog.isShowing)
+        assertTrue(checkNotNull(dialog.findViewById<android.widget.EditText>(editorId)).hasFocus())
+        assertTrue(ok.isEnabled)
+    }
+
     // AFTER-ONLY
     private fun key(a: Activity, action: Int, code: Int, down: Long, repeat: Int = 0) {
         val t = SystemClock.uptimeMillis()

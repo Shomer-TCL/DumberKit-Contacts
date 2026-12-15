@@ -31,11 +31,13 @@ class RenameGroupDialog(val activity: BaseSimpleActivity, val group: Group, val 
                         val newTitle = binding.renameGroupTitle.value.trim()
                         if (newTitle.isEmpty()) {
                             activity.toast(org.fossify.commons.R.string.empty_name)
+                            binding.renameGroupTitle.requestFocus()
                             return@setOnClickListener
                         }
 
                         if (!newTitle.isAValidFilename()) {
                             activity.toast(org.fossify.commons.R.string.invalid_name)
+                            binding.renameGroupTitle.requestFocus()
                             return@setOnClickListener
                         }
 
