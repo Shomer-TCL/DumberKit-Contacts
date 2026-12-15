@@ -67,6 +67,7 @@ class ContactsAdapter(
 
     private val contactRecycler = recyclerView
     private val contactKeys = ContactSelectionKeys()
+    private val shortcutRequests = ContactLoadGeneration()
 
     private fun selectionKey(contact: Contact) = contactKeys.key(contact.id, contact.isPrivate())
 
@@ -210,6 +211,9 @@ class ContactsAdapter(
     private fun showContactActions(anchor: View, contact: Contact) {
         val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
         val isStarred = contact.starred == 1
+        fun stillOwnsRow() = !activity.isFinishing && !activity.isDestroyed && anchor.isAttachedToWindow &&
+            anchor.getTag(R.id.dpad_contact_binding) === openedBinding && contactItems.any { it === contact }
+
         activity.dpadPopupMenu(anchor).apply {
             menu.apply {
                 if (contact.phoneNumbers.isNotEmpty()) {
@@ -221,6 +225,11 @@ class ContactsAdapter(
                 if (location == LOCATION_GROUP_CONTACTS) {
                     add(0, R.id.cab_remove, 4, R.string.remove_from_group)
                 }
+                // Keep private metadata out of this new launcher-facing entry; the legacy CAB is unchanged.
+                if (isOreoPlus() && !contact.isPrivate() &&
+                    (location == LOCATION_CONTACTS_TAB || location == LOCATION_FAVORITES_TAB)) {
+                    add(0, R.id.cab_create_shortcut, 6, org.fossify.commons.R.string.create_shortcut)
+                }
                 // in a group or the favorites only taking the contact out of it, deleting is left to the contact list
                 if (location != LOCATION_GROUP_CONTACTS && location != LOCATION_FAVORITES_TAB) {
                     add(0, R.id.cab_delete, 5, org.fossify.commons.R.string.delete)
@@ -228,9 +237,7 @@ class ContactsAdapter(
             }
 
             setOnMenuItemClickListener { item ->
-                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow ||
-                    anchor.getTag(R.id.dpad_contact_binding) !== openedBinding || contactItems.none { it === contact })
-                    return@setOnMenuItemClickListener false
+                if (!stillOwnsRow()) return@setOnMenuItemClickListener false
                 when (item.itemId) {
                     R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact)
                     R.id.cab_add_to_favorites -> toggleFavorite(contact)
@@ -238,6 +245,7 @@ class ContactsAdapter(
                     R.id.cab_share -> activity.shareContacts(arrayListOf(contact))
                     R.id.cab_remove -> runForContact(contact) { removeContacts() }
                     R.id.cab_delete -> confirmDeleteContact(contact)
+                    R.id.cab_create_shortcut -> createShortcut(contact, ::stillOwnsRow)
                 }
                 true
             }
@@ -393,64 +401,76 @@ class ContactsAdapter(
         activity.sendEmailToContacts(getSelectedItems())
     }
 
-    @SuppressLint("NewApi")
     private fun createShortcut() {
-        val manager = activity.getSystemService(ShortcutManager::class.java)
-        if (manager.isRequestPinShortcutSupported) {
-            val contact = getSelectedItems().first()
-            val drawable = resources.getDrawable(R.drawable.shortcut_contact).mutate()
-            getShortcutImage(contact, drawable) {
-                val intent = Intent(activity, ViewContactActivity::class.java)
-                intent.action = Intent.ACTION_VIEW
-                intent.putExtra(CONTACT_ID, contact.id)
-                intent.putExtra(IS_PRIVATE, contact.isPrivate())
-                intent.flags = intent.flags or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY
+        val contact = getSelectedItems().singleOrNull() ?: return
+        createShortcut(contact) { isSameShortcutSelection(contact, getSelectedItems()) }
+    }
 
-                val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
-                    .setShortLabel(contact.getNameToDisplay())
-                    .setIcon(Icon.createWithBitmap(drawable.convertToBitmap()))
-                    .setIntent(intent)
-                    .build()
+    @SuppressLint("NewApi")
+    private fun createShortcut(contact: Contact, stillSelected: () -> Boolean) {
+        val manager = runCatching { activity.getSystemService(ShortcutManager::class.java) }.getOrNull()
+        if (manager == null || !runCatching { manager.isRequestPinShortcutSupported }.getOrDefault(false)) {
+            activity.toast(R.string.contacts_shortcut_unavailable)
+            return
+        }
+        val request = shortcutRequests.next()
+        val drawable = resources.getDrawable(R.drawable.shortcut_contact).mutate()
+        getShortcutIcon(contact, drawable) { icon ->
+            contactRecycler.post {
+                val screenActive = shortcutRequests.isCurrent(request) &&
+                    !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus() &&
+                    contactRecycler.isAttachedToWindow && contactRecycler.adapter === this
+                if (!screenActive || !stillSelected()) return@post
 
-                manager.requestPinShortcut(shortcut, null)
+                val accepted = runCatching {
+                    val intent = Intent(activity, ViewContactActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        putExtra(CONTACT_ID, contact.id)
+                        putExtra(IS_PRIVATE, contact.isPrivate())
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY
+                    }
+                    val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
+                        .setShortLabel(contact.getNameToDisplay())
+                        .setIcon(icon)
+                        .setIntent(intent)
+                        .build()
+                    manager.requestPinShortcut(shortcut, null)
+                }.getOrDefault(false)
+                if (!accepted) activity.toast(R.string.contacts_shortcut_unavailable)
             }
         }
     }
 
-    private fun getShortcutImage(contact: Contact, drawable: Drawable, callback: () -> Unit) {
-        val appIconColor = baseConfig.appIconColor
-        (drawable as LayerDrawable).findDrawableByLayerId(R.id.shortcut_contact_background).applyColorFilter(appIconColor)
-        val placeholderImage = BitmapDrawable(resources, SimpleContactsHelper(activity).getContactLetterIcon(contact.getNameToDisplay()))
+    private fun getShortcutIcon(contact: Contact, drawable: Drawable, callback: (Icon) -> Unit) {
+        val layers = drawable as LayerDrawable
+        layers.findDrawableByLayerId(R.id.shortcut_contact_background).applyColorFilter(baseConfig.appIconColor)
+        val placeholder = BitmapDrawable(resources, SimpleContactsHelper(activity).getContactLetterIcon(contact.getNameToDisplay()))
+        layers.setDrawableByLayerId(R.id.shortcut_contact_image, placeholder)
+        val fallback = Icon.createWithBitmap(drawable.convertToBitmap())
         if (contact.photoUri.isEmpty() && contact.photo == null) {
-            drawable.setDrawableByLayerId(R.id.shortcut_contact_image, placeholderImage)
-            callback()
-        } else {
-            ensureBackgroundThread {
-                val options = RequestOptions()
-                    .signature(ObjectKey(contact.getSignatureKey()))
-                    .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                    .error(placeholderImage)
+            callback(fallback)
+            return
+        }
 
-                val size = activity.resources.getDimension(org.fossify.commons.R.dimen.shortcut_size).toInt()
+        ensureBackgroundThread {
+            val icon = runCatching {
+                val context = activity.applicationContext
+                val requests = Glide.with(context)
+                val size = context.resources.getDimension(org.fossify.commons.R.dimen.shortcut_size).toInt()
                 val itemToLoad: Any? = contact.photoUri.ifEmpty { contact.photo }
-
-                val builder = Glide.with(activity)
-                    .asDrawable()
+                val pending = requests.asDrawable()
                     .load(itemToLoad)
-                    .apply(options)
-                    .apply(RequestOptions.circleCropTransform())
-                    .into(size, size)
-
+                    .apply(RequestOptions().signature(ObjectKey(contact.getSignatureKey()))
+                        .diskCacheStrategy(DiskCacheStrategy.RESOURCE).circleCrop())
+                    .submit(size, size)
                 try {
-                    val bitmap = builder.get()
-                    drawable.setDrawableByLayerId(R.id.shortcut_contact_image, bitmap)
-                } catch (e: Exception) {
+                    layers.setDrawableByLayerId(R.id.shortcut_contact_image, pending.get())
+                    Icon.createWithBitmap(drawable.convertToBitmap())
+                } finally {
+                    requests.clear(pending)
                 }
-
-                activity.runOnUiThread {
-                    callback()
-                }
-            }
+            }.getOrDefault(fallback)
+            callback(icon)
         }
     }
 

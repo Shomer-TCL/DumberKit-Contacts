@@ -86,4 +86,5 @@
     <string name="select_account">בחר חשבון</string>
     <string name="contacts_list_load_timed_out">טעינת אנשי הקשר נמשכת זמן רב. אם הרשימה לא מתעדכנת, יש לפתוח את המסך מחדש.</string>
     <string name="contacts_no_social_actions">אין פעולות הודעות זמינות לחשבון הזה.</string>
+    <string name="contacts_shortcut_unavailable">מפעיל היישומים לא הצליח להוסיף קיצור דרך לאיש הקשר.</string>
 </resources>
