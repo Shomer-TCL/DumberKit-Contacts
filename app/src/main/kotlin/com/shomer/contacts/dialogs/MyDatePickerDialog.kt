@@ -9,6 +9,7 @@ import com.shomer.contacts.databinding.DialogDatePickerBinding
 import java.time.LocalDate
 import com.shomer.contacts.helpers.ContactDateInput
 import com.shomer.contacts.helpers.YEARLESS_CONTACT_DATE_YEAR
+import com.shomer.contacts.helpers.ContactDateDigits
 import com.shomer.contacts.helpers.contactDateWithYear
 import com.shomer.contacts.helpers.resolveContactDateInput
 import java.util.Calendar
@@ -28,7 +29,6 @@ import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.getProperPrimaryColor
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 
-private const val TYPING_TIMEOUT_MS = 1500L
 
 class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: String, val callback: (dateTag: String) -> Unit) {
     // the day / month / year columns take their text colors from this theme, light or dark like the app
@@ -41,9 +41,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         )
     )
 
-    private var typedColumn: NumberPicker? = null
-    private var typedDigits = ""
-    private var lastDigitTime = 0L
+    private val dateDigits = ContactDateDigits<NumberPicker>()
 
     init {
         activity.getAlertDialogBuilder()
@@ -62,7 +60,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                         val maxYear = Calendar.getInstance().apply { timeInMillis = binding.datePicker.maxDate }.get(Calendar.YEAR)
                         showDate(contactDateWithYear(date, if (hideYear) YEARLESS_CONTACT_DATE_YEAR else datedYear, minYear, maxYear))
                         updateYearColumnEnabled(hideYear)
-                        clearTypedDigits()
+                        dateDigits.clear()
                     }
 
                     if (activity.isDynamicTheme() && isSPlus()) {
@@ -111,11 +109,17 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                 val focused = focusedColumn(focus) ?: focus
                 val index = if (focused == null) -1 else chain.indexOf(focused)
                 if (index != -1) {
-                    clearTypedDigits()
+                    dateDigits.clear()
                     val next = if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) index + 1 else index - 1
                     chain.getOrNull(next)?.requestFocus()
                     return@owned true
                 }
+            }
+
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                // The spinner applies this adjustment itself; end any partially typed value first.
+                dateDigits.clear()
             }
 
             val digit = keyCode - KeyEvent.KEYCODE_0
@@ -123,19 +127,12 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
             if (digit !in 0..9 || column == null || fieldOf(column) == null) return@owned false
             if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return@owned true
 
-            val now = SystemClock.uptimeMillis()
-            if (column != typedColumn || now - lastDigitTime > TYPING_TIMEOUT_MS) {
-                typedDigits = ""
-            }
-            typedColumn = column
-            lastDigitTime = now
-            typedDigits += digit
-            applyTypedValue(column)
+            applyTypedValue(column, dateDigits.append(column, digit, SystemClock.uptimeMillis()))
             true
         }
     }
 
-    private fun applyTypedValue(column: NumberPicker) {
+    private fun applyTypedValue(column: NumberPicker, typedDigits: String) {
         val picker = binding.datePicker
         var year = picker.year
         var month = picker.month
@@ -148,7 +145,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                     return
                 }
                 year = typed.coerceIn(column.minValue, column.maxValue)
-                typedDigits = ""
+                dateDigits.clear()
             }
 
             DateField.MONTH -> {
@@ -156,7 +153,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                     month = typed - 1
                 }
                 if (typedDigits.length >= 2 || typed > 1) {
-                    typedDigits = ""
+                    dateDigits.clear()
                 }
             }
 
@@ -165,7 +162,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                     day = typed
                 }
                 if (typedDigits.length >= 2 || typed > 3) {
-                    typedDigits = ""
+                    dateDigits.clear()
                 }
             }
             null -> return
@@ -194,11 +191,6 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
 
     private fun showDate(date: LocalDate) = binding.datePicker.updateDate(date.year, date.monthValue - 1, date.dayOfMonth)
 
-    private fun clearTypedDigits() {
-        typedColumn = null
-        typedDigits = ""
-        lastDigitTime = 0L
-    }
 
     private enum class DateField { YEAR, MONTH, DAY }
 

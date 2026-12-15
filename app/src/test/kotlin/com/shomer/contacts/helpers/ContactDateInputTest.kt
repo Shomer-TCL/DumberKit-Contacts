@@ -16,6 +16,20 @@ class ContactDateInputTest {
         assertEquals("--02-29", input.tag())
     }
 
+    @Test fun dateSpinnerArrowAdjustmentEndsPartialKeypadNumber() {
+        val digits = ContactDateDigits<Any>()
+        val day = Any()
+        assertEquals("1", digits.append(day, 1, 10L))
+        assertEquals("15", digits.append(day, 5, 20L))
+        digits.clear()
+        assertEquals("1", digits.append(day, 1, 30L))
+        digits.clear() // Up/Down adjusts the spinner and ends the earlier numeric entry.
+        assertEquals("5", digits.append(day, 5, 40L))
+        assertEquals("2", digits.append(Any(), 2, 50L))
+        assertEquals("3", digits.append(day, 3, 60L))
+        assertEquals("4", digits.append(day, 4, 1601L))
+    }
+
     @Test fun malformedAndImpossibleTagsDoNotThrow() {
         for (raw in listOf("-0", "--02-31", "--13-01", "1900-02-29", "2026-04-31", "")) {
             val input = resolveContactDateInput(raw, nonLeapToday)

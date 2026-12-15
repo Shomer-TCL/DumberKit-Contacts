@@ -39,3 +39,24 @@ internal fun contactDateWithYear(date: LocalDate, requestedYear: Int, minYear: I
 
 private val yearlessDatePattern = Regex("--[0-9]{2}-[0-9]{2}")
 private val datedContactPattern = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+/** A number being typed belongs to one spinner and ends when the user adjusts it with arrows. */
+internal class ContactDateDigits<T : Any> {
+    private var column: T? = null
+    private var digits = ""
+    private var lastDigitTime = 0L
+
+    fun append(target: T, digit: Int, now: Long): String {
+        if (target !== column || now - lastDigitTime > 1500L) clear()
+        column = target
+        lastDigitTime = now
+        digits += digit
+        return digits
+    }
+
+    fun clear() {
+        column = null
+        digits = ""
+        lastDigitTime = 0L
+    }
+}
