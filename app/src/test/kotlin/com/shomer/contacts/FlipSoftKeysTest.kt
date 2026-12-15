@@ -359,4 +359,18 @@ class FlipSoftKeysTest {
         openAndClickMergedRow()
         assertEquals(listOf(merged.value), choices)
     }
+
+    @Test fun createFromMailtoOpensOnlyTheInternalEditorWithTheAddressDraft() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.GET_ACCOUNTS)
+        val intent = android.content.Intent("com.android.contacts.action.SHOW_OR_CREATE_CONTACT",
+            android.net.Uri.parse("mailto:demo%2Btag@example.test?subject=sample"))
+        val activity = Robolectric.buildActivity(com.shomer.contacts.activities.InsertOrEditContactActivity::class.java, intent)
+            .setup().get()
+        activity.findViewById<View>(R.id.new_contact_holder).performClick()
+        val editor = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(EditContactActivity::class.java.name, editor.component?.className)
+        assertEquals(android.content.Intent.ACTION_INSERT, editor.action)
+        assertEquals("demo+tag@example.test", editor.getStringExtra(com.shomer.contacts.helpers.KEY_EMAIL))
+        org.junit.Assert.assertFalse(editor.hasExtra(org.fossify.commons.helpers.KEY_PHONE))
+    }
 }

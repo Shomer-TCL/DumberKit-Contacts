@@ -1,18 +1,15 @@
 package com.shomer.contacts.activities
 
-import android.content.ContentValues
 import android.content.Intent
 import android.graphics.drawable.Drawable
-import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.getColoredDrawableWithColor
 import org.fossify.commons.extensions.getProperTextColor
-import org.fossify.commons.helpers.KEY_PHONE
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.OkHold
-import com.shomer.contacts.helpers.KEY_MAILTO
+import com.shomer.contacts.helpers.ContactPrefill
 import com.shomer.contacts.helpers.LOCATION_CONTACTS_TAB
 import com.shomer.contacts.helpers.LOCATION_FAVORITES_TAB
 
@@ -70,30 +67,9 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     override fun getRepositoryName() = "Contacts"
 
-    protected fun getPhoneNumberFromIntent(intent: Intent): String? {
-        if (intent.extras?.containsKey(KEY_PHONE) == true) {
-            return intent.getStringExtra(KEY_PHONE)
-        } else if (intent.extras?.containsKey("data") == true) {
-            // sample contact number from Google Contacts:
-            // data: [data1=+123 456 789 mimetype=vnd.android.cursor.item/phone_v2 _id=-1 data2=0]
-            val data = intent.extras!!.get("data")
-            if (data != null) {
-                val contentValues = (data as? ArrayList<Any>)?.firstOrNull() as? ContentValues
-                if (contentValues != null && contentValues.containsKey("data1")) {
-                    return contentValues.getAsString("data1")
-                }
-            }
-        }
-        return null
-    }
+    protected fun getPhoneNumberFromIntent(intent: Intent): String? = ContactPrefill.phone(intent)
 
-    protected fun getEmailFromIntent(intent: Intent): String? {
-        return if (intent.dataString?.startsWith("$KEY_MAILTO:") == true) {
-            Uri.decode(intent.dataString!!.substringAfter("$KEY_MAILTO:").trim())
-        } else {
-            null
-        }
-    }
+    protected fun getEmailFromIntent(intent: Intent): String? = ContactPrefill.email(intent)
 
     protected fun getTabIcon(position: Int): Drawable {
         val drawableId = when (position) {

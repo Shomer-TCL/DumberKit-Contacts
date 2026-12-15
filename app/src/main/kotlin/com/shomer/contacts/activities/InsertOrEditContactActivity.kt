@@ -37,6 +37,7 @@ import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.ContactPickerPolicy
+import com.shomer.contacts.helpers.ContactPrefill
 import com.shomer.contacts.helpers.LiveContactPicker
 import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.helpers.ProviderLoadDeadline
@@ -525,11 +526,11 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     private fun createNewContact() {
-        val name = intent.getStringExtra(KEY_NAME) ?: ""
+        val name = ContactPrefill.field(intent, KEY_NAME).orEmpty()
         val phoneNumber = getPhoneNumberFromIntent(intent) ?: ""
         val email = getEmailFromIntent(intent) ?: ""
 
-        Intent().apply {
+        Intent(this, EditContactActivity::class.java).apply {
             action = Intent.ACTION_INSERT
             data = ContactsContract.Contacts.CONTENT_URI
 

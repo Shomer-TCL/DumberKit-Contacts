@@ -41,6 +41,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import com.shomer.contacts.helpers.ContactLoadGeneration
+import com.shomer.contacts.helpers.ContactPrefill
 import com.shomer.contacts.helpers.copyContactPhotoInput
 import com.shomer.contacts.helpers.MAX_CONTACT_PHOTO_INPUT_BYTES
 import com.shomer.contacts.helpers.isPublicContactReference
@@ -162,7 +163,6 @@ import com.shomer.contacts.helpers.EditorAccount
 import org.fossify.commons.databases.ContactsDatabase
 import java.util.concurrent.Callable
 import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
-import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import java.util.LinkedList
 import java.util.Locale
@@ -389,17 +389,14 @@ open class EditContactActivity : ContactActivity() {
                 }
             }
 
-            val email = intent.getStringExtra(KEY_EMAIL)
+            val email = getEmailFromIntent(intent)
             if (email != null) {
                 val newEmail = Email(email, DEFAULT_EMAIL_TYPE, "")
                 contact!!.emails.add(newEmail)
                 highlightLastEmail = true
             }
 
-            val firstName = intent.extras!!.get(KEY_NAME)
-            if (firstName != null) {
-                contact!!.firstName = firstName.toString()
-            }
+            ContactPrefill.field(intent, KEY_NAME)?.let { contact!!.firstName = it }
 
             val data = runCatching { intent.extras?.getParcelableArrayList<ContentValues>("data") }.getOrNull()
             if (data != null) {
