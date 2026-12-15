@@ -121,4 +121,5 @@
     <string name="vcard_import_cannot_start">Import could not continue. %1$s</string>
     <string name="vcard_import_invalid_source">Open the vCard through a file picker or share it from another app.</string>
     <string name="vcard_import_invalid_file">Could not read this vCard. Use a complete .vcf file up to 8 MB with at most 2,000 contacts.</string>
+    <string name="select_at_least_one_tab">Select at least one tab</string>
 </resources>

@@ -158,6 +158,28 @@ class FlipSoftKeysTest {
         assertEquals((from + 1) % count, pager.currentItem)
     }
 
+    @Test fun emptyVisibleTabDraftStaysOpenUntilCorrected() {
+        val activity = open(SettingsActivity::class.java)
+        val original = org.fossify.commons.helpers.TAB_CONTACTS
+        val corrected = org.fossify.commons.helpers.TAB_FAVORITES
+        activity.config.showTabs = original
+        com.shomer.contacts.dialogs.ManageVisibleTabsDialog(activity)
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val contacts = dialog.findViewById<android.widget.CompoundButton>(R.id.manage_visible_tabs_contacts)!!
+        val favorites = dialog.findViewById<android.widget.CompoundButton>(R.id.manage_visible_tabs_favorites)!!
+        val confirm = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+
+        contacts.isChecked = false
+        assertTrue(confirm.performClick())
+        assertTrue(dialog.isShowing)
+        assertEquals(original, activity.config.showTabs)
+
+        favorites.isChecked = true
+        assertTrue(confirm.performClick())
+        assertTrue(!dialog.isShowing)
+        assertEquals(corrected, activity.config.showTabs)
+    }
+
     @Test fun emptyContactSelectionStartsOnCancelWithoutSubmitting() {
         val activity = open(SettingsActivity::class.java)
         var submitted = false
