@@ -492,4 +492,25 @@ class FlipSoftKeysTest {
         confirm.performClick()
         assertEquals(listOf(listOf(1L)), received)
     }
+
+    @Test fun multilingualLetterGridUsesAScrollContainerAtMaximumRows() {
+        val activity = open(SettingsActivity::class.java)
+        val initials = (('A'..'Z').map { it.toString() } + ('א'..'ת').map { it.toString() } + "#").toSet()
+        val letters = initials.map(com.shomer.contacts.helpers.ContactJumpLetters::group).toSet()
+        com.shomer.contacts.dialogs.DpadLetterDialog(activity, letters, "#") { error("Focus alone must not select") }
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        fun scrollableGrid(view: View): android.widget.GridLayout? {
+            if (view is android.widget.ScrollView) {
+                (view.getChildAt(0) as? android.widget.GridLayout)?.let { return it }
+            }
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    view.getChildAt(index)?.let(::scrollableGrid)?.let { return it }
+                }
+            }
+            return null
+        }
+        val grid = requireNotNull(scrollableGrid(requireNotNull(dialog.window).decorView))
+        assertEquals(49, grid.childCount)
+    }
 }
