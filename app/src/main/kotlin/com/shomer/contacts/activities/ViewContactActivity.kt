@@ -44,6 +44,7 @@ import java.util.Locale
 open class ViewContactActivity : ContactActivity() {
     protected open val externalContactEntry = false
     private val loadGeneration = ContactLoadGeneration()
+    private val socialRequest = ContactLoadGeneration()
     private val detailWriteGate = ContactWriteGate()
     private var wasEditLaunched = false
     private var duplicateContacts = ArrayList<Contact>()
@@ -876,7 +877,7 @@ open class ViewContactActivity : ContactActivity() {
                         contactSourceImage.setImageDrawable(getPackageDrawable(WHATSAPP_PACKAGE))
                         contactSourceImage.beVisible()
                         contactSourceImage.setOnClickListener {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         }
                     }
 
@@ -884,7 +885,7 @@ open class ViewContactActivity : ContactActivity() {
                         contactSourceImage.setImageDrawable(getPackageDrawable(SIGNAL_PACKAGE))
                         contactSourceImage.beVisible()
                         contactSourceImage.setOnClickListener {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         }
                     }
 
@@ -892,7 +893,7 @@ open class ViewContactActivity : ContactActivity() {
                         contactSourceImage.setImageDrawable(getPackageDrawable(VIBER_PACKAGE))
                         contactSourceImage.beVisible()
                         contactSourceImage.setOnClickListener {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         }
                     }
 
@@ -900,7 +901,7 @@ open class ViewContactActivity : ContactActivity() {
                         contactSourceImage.setImageDrawable(getPackageDrawable(TELEGRAM_PACKAGE))
                         contactSourceImage.beVisible()
                         contactSourceImage.setOnClickListener {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         }
                     }
 
@@ -908,7 +909,7 @@ open class ViewContactActivity : ContactActivity() {
                         contactSourceImage.setImageDrawable(getPackageDrawable(THREEMA_PACKAGE))
                         contactSourceImage.beVisible()
                         contactSourceImage.setOnClickListener {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         }
                     }
 
@@ -924,7 +925,7 @@ open class ViewContactActivity : ContactActivity() {
                     root.copyOnLongClick(value)
                     root.setOnClickListener {
                         if (isMessenger) {
-                            showSocialActions(key.id)
+                            showSocialActions(key.id, root)
                         } else {
                             launchEditContact(key, true)
                         }
@@ -1035,12 +1036,17 @@ open class ViewContactActivity : ContactActivity() {
         }
     }
 
-    private fun showSocialActions(contactId: Int) {
+    private fun showSocialActions(contactId: Int, sourceRow: View) {
+        val displayed = contact ?: return
+        val request = socialRequest.next()
+        fun current() = !isDestroyed && !isFinishing && contact === displayed &&
+            sourceRow.isAttachedToWindow && socialRequest.isCurrent(request)
         ensureBackgroundThread {
-            val actions = getSocialActions(contactId)
+            val actions = runCatching { getSocialActions(contactId).toList() }.getOrDefault(emptyList())
             runOnUiThread {
-                if (!isDestroyed && !isFinishing) {
-                    ChooseSocialDialog(this@ViewContactActivity, actions) { action ->
+                if (!current() || !hasWindowFocus()) return@runOnUiThread
+                ChooseSocialDialog(this@ViewContactActivity, actions) { action ->
+                    if (current()) {
                         Intent(Intent.ACTION_VIEW).apply {
                             val uri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, action.dataId)
                             setDataAndType(uri, action.mimetype)

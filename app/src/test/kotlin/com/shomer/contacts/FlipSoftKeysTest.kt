@@ -397,4 +397,31 @@ class FlipSoftKeysTest {
             activity.config.formatPhoneNumbers = original.formatNumbers
         }
     }
+
+    @Test fun noSocialActionsReportsWhyWithoutOpeningAnEmptyDialog() {
+        val activity = open(SettingsActivity::class.java)
+        val previous = ShadowDialog.getLatestDialog()
+        com.shomer.contacts.dialogs.ChooseSocialDialog(activity, emptyList()) { error("No action was selected") }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.junit.Assert.assertSame(previous, ShadowDialog.getLatestDialog())
+        assertEquals(activity.getString(R.string.contacts_no_social_actions),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun socialActionsFocusFirstRowAndCompleteOnlyOnce() {
+        val activity = open(SettingsActivity::class.java)
+        val first = org.fossify.commons.models.contacts.SocialAction(1, 1, "First", "synthetic/one", 1L, "app.synthetic")
+        val second = org.fossify.commons.models.contacts.SocialAction(2, 2, "Second", "synthetic/two", 2L, "app.synthetic")
+        val received = mutableListOf<Long>()
+        com.shomer.contacts.dialogs.ChooseSocialDialog(activity, listOf(second, first)) { received += it.dataId }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val row = requireNotNull(dialog.findViewById<View>(R.id.item_social_holder))
+        assertTrue(row.isFocused)
+        val label = requireNotNull(row.findViewById<TextView>(R.id.item_social_label))
+        assertEquals("First", label.text.toString())
+        row.performClick()
+        row.performClick()
+        assertEquals(listOf(1L), received)
+    }
 }
