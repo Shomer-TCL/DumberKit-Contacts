@@ -49,6 +49,17 @@ internal class ContactsListState {
     companion object {
         private val whitespace = Regex("\\s+")
 
+        /** T9 name matching uses ASCII internally, but keyboards can enter other decimal digits. */
+        fun t9Digits(text: String): String? {
+            if (text.isEmpty()) return null
+            val digits = StringBuilder(text.length)
+            for (character in text) {
+                val digit = character.digitToIntOrNull() ?: return null
+                digits.append('0' + digit)
+            }
+            return digits.toString()
+        }
+
         fun phoneQuery(text: String): String? {
             val normalized = StringBuilder(text.length)
             var hasDigit = false

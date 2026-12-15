@@ -350,7 +350,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                 searchTask = searches.submit {
                     val shouldNormalize = fixedText.normalizeString() == fixedText
                     val phoneQuery = ContactsListState.phoneQuery(fixedText)?.normalizePhoneNumber()?.takeIf { it.isNotEmpty() }
-                    val digitQuery = fixedText.isNotEmpty() && fixedText.all { it in '0'..'9' }
+                    val t9Query = ContactsListState.t9Digits(fixedText)
                     val preferred = ArrayList<Contact>()
                     val other = ArrayList<Contact>()
                     for (it in snapshot) {
@@ -358,9 +358,9 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                         val name = it.getNameToDisplay()
                         val properName = getProperText(name, shouldNormalize)
                         val directMatch = name.contains(fixedText, true)
-                        val t9 = if (digitQuery) name.toT9() else ""
-                        val t9Prefix = digitQuery && t9.startsWith(fixedText)
-                        val t9Match = t9Prefix || digitQuery && t9.split('0').any { it.startsWith(fixedText) }
+                        val t9 = if (t9Query != null) name.toT9() else ""
+                        val t9Prefix = t9Query != null && t9.startsWith(t9Query)
+                        val t9Match = t9Prefix || t9Query != null && t9.split('0').any { it.startsWith(t9Query) }
                         val matches = properName.contains(fixedText, true) || t9Match ||
                             getProperText(it.nickname, shouldNormalize).contains(fixedText, true) ||
                             (phoneQuery != null && it.phoneNumbers.any { it.normalizedNumber.contains(phoneQuery, true) }) ||
@@ -373,7 +373,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                             it.websites.any { it.contains(fixedText, true) }
                         if (matches) {
                             val priority = properName.startsWith(fixedText, true) || directMatch ||
-                                t9Prefix || !digitQuery && name.toT9().startsWith(fixedText)
+                                t9Prefix || t9Query == null && name.toT9().startsWith(fixedText)
                             (if (priority) preferred else other).add(it)
                         }
                     }
