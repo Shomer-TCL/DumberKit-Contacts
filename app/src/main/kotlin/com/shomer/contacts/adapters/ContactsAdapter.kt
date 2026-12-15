@@ -28,13 +28,12 @@ import com.bumptech.glide.signature.ObjectKey
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
 import com.shomer.contacts.dpad.showOwnedDpadConfirmation
-import com.shomer.contacts.dialogs.DpadRadioGroupDialog
+import com.shomer.contacts.dialogs.showAddContactsToGroupPicker
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.interfaces.ItemMoveCallback
 import org.fossify.commons.interfaces.ItemTouchHelperContract
 import org.fossify.commons.interfaces.StartReorderDragListener
-import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.contacts.R
@@ -67,7 +66,6 @@ class ContactsAdapter(
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
     private val contactRecycler = recyclerView
-    private val NEW_GROUP_ID = -1
     private val contactKeys = ContactSelectionKeys()
 
     private fun selectionKey(contact: Contact) = contactKeys.key(contact.id, contact.isPrivate())
@@ -348,33 +346,37 @@ class ContactsAdapter(
     }
 
     private fun addToGroup() {
-        val items = ArrayList<RadioItem>()
-        ContactsHelper(activity).getStoredGroups {
-            it.forEach {
-                items.add(RadioItem(it.id!!.toInt(), it.title))
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
+        val keys = selectedKeys.toSet()
+        val recordsByKey = selected.associateBy(::selectionKey)
+        fun selectionStillCurrent(): Boolean {
+            if (activity.isFinishing || activity.isDestroyed || !contactRecycler.isAttachedToWindow ||
+                contactRecycler.adapter !== this || selectedKeys.toSet() != keys) return false
+            return getSelectedItems().let { current ->
+                current.size == selected.size && current.all { recordsByKey[selectionKey(it)] === it }
             }
-            items.add(RadioItem(NEW_GROUP_ID, activity.getString(R.string.create_new_group)))
-            showGroupsPicker(items)
         }
-    }
 
-    private fun showGroupsPicker(radioItems: ArrayList<RadioItem>) {
-        val selectedContacts = getSelectedItems()
-        DpadRadioGroupDialog(activity, radioItems, 0) {
-            if (it as Int == NEW_GROUP_ID) {
-                CreateNewGroupDialog(activity) {
+        var didOpen = false
+        ContactsHelper(activity).getStoredGroups { groups ->
+            val snapshot = groups.map { it.copy() }
+            activity.runOnUiThread {
+                if (didOpen || !selectionStillCurrent()) return@runOnUiThread
+                didOpen = true
+                fun addToGroup(id: Long) {
+                    if (!selectionStillCurrent()) return
                     ensureBackgroundThread {
-                        activity.addContactsToGroup(selectedContacts, it.id!!.toLong())
+                        activity.addContactsToGroup(selected, id)
                         refreshListener?.refreshContacts(TAB_GROUPS)
                     }
                     finishActMode()
                 }
-            } else {
-                ensureBackgroundThread {
-                    activity.addContactsToGroup(selectedContacts, it.toLong())
-                    refreshListener?.refreshContacts(TAB_GROUPS)
+                showAddContactsToGroupPicker(activity, snapshot, onExisting = ::addToGroup) {
+                    if (selectionStillCurrent()) {
+                        CreateNewGroupDialog(activity) { created -> created.id?.let(::addToGroup) }
+                    }
                 }
-                finishActMode()
             }
         }
     }

@@ -119,4 +119,27 @@ class ContactsSecondPassTest {
         assertEquals(system, keys.key(27, false))
         assertEquals(local, keys.key(27, true))
     }
+
+    @Test fun membershipPickerDoesNotRemoveRowsItCannotDisplay() {
+        val undisplayedPrivate = 1 to true
+        val removedVisible = 1 to false
+        val addedVisible = 2 to false
+        val (added, removed) = ContactSelection.diffVisible(
+            listOf(undisplayedPrivate, removedVisible),
+            listOf(addedVisible),
+            listOf(addedVisible, removedVisible),
+        ) { it }
+        assertEquals(listOf(addedVisible), added)
+        assertEquals(listOf(removedVisible), removed)
+    }
+
+    @Test fun groupSelectionKeysKeepDifferentLongIdsThatShareTheSameLowBits() {
+        val keys = GroupSelectionKeys()
+        val small = keys.key(1L)
+        val large = keys.key(0x1_0000_0001L)
+        assertTrue(small != large)
+        assertEquals(small, keys.key(1L))
+        assertEquals(large, keys.key(0x1_0000_0001L))
+        assertEquals(null, keys.key(null))
+    }
 }

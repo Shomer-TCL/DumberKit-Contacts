@@ -27,6 +27,7 @@ import com.shomer.contacts.dialogs.RenameGroupDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ContactChangeBatch
+import com.shomer.contacts.helpers.GroupSelectionKeys
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
@@ -34,6 +35,10 @@ class GroupsAdapter(
     activity: SimpleActivity, var groups: ArrayList<Group>, val refreshListener: RefreshContactsListener?, recyclerView: MyRecyclerView,
     itemClick: (Any) -> Unit
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate {
+
+    private val groupRecycler = recyclerView
+    private val selectionKeys = GroupSelectionKeys()
+    private fun selectionKey(group: Group) = selectionKeys.key(group.id)
 
     private var textToHighlight = ""
     var showContactThumbnails = activity.config.showContactThumbnails
@@ -65,11 +70,11 @@ class GroupsAdapter(
 
     override fun getSelectableItemCount() = groups.size
 
-    override fun getIsItemSelectable(position: Int) = true
+    override fun getIsItemSelectable(position: Int) = groups.getOrNull(position)?.id != null
 
-    override fun getItemSelectionKey(position: Int) = groups.getOrNull(position)?.id?.toInt()
+    override fun getItemSelectionKey(position: Int) = groups.getOrNull(position)?.let(::selectionKey)
 
-    override fun getItemKeyPosition(key: Int) = groups.indexOfFirst { it.id!!.toInt() == key }
+    override fun getItemKeyPosition(key: Int) = groups.indexOfFirst { selectionKey(it) == key }
 
     override fun onActionModeCreated() {}
 
@@ -96,14 +101,15 @@ class GroupsAdapter(
 
     override fun getItemCount() = groups.size
 
-    private fun getItemWithKey(key: Int): Group? = groups.firstOrNull { it.id!!.toInt() == key }
+    private fun getItemWithKey(key: Int): Group? = groups.firstOrNull { selectionKey(it) == key }
 
     fun updateItems(newItems: ArrayList<Group>, highlightText: String = "") {
-        if (newItems.hashCode() != groups.hashCode()) {
+        if (newItems != groups) {
+            finishActMode()
+            selectionKeys.clear()
             groups = newItems
             textToHighlight = highlightText
             notifyDataSetChanged()
-            finishActMode()
         } else if (textToHighlight != highlightText) {
             textToHighlight = highlightText
             notifyDataSetChanged()
@@ -111,10 +117,15 @@ class GroupsAdapter(
     }
 
     private fun showGroupActions(anchor: View, group: Group) {
+        if (group.id == null) return
+        val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
         activity.dpadPopupMenu(anchor).apply {
             menu.add(0, R.id.cab_rename, 0, org.fossify.commons.R.string.rename)
             menu.add(0, R.id.cab_delete, 1, org.fossify.commons.R.string.delete)
             setOnMenuItemClickListener { item ->
+                if (activity.isFinishing || activity.isDestroyed || !anchor.isAttachedToWindow ||
+                    groupRecycler.adapter !== this@GroupsAdapter || anchor.getTag(R.id.dpad_contact_binding) !== openedBinding ||
+                    groups.none { it === group }) return@setOnMenuItemClickListener false
                 when (item.itemId) {
                     R.id.cab_rename -> RenameGroupDialog(activity, group) {
                         refreshListener?.refreshContacts(TAB_GROUPS)
@@ -180,11 +191,11 @@ class GroupsAdapter(
         }
     }
 
-    private fun getSelectedItems() = groups.filter { selectedKeys.contains(it.id?.toInt()) } as ArrayList<Group>
+    private fun getSelectedItems() = groups.filter { group -> selectionKey(group)?.let(selectedKeys::contains) == true }
 
     private fun setupView(view: View, group: Group) {
         ItemGroupBinding.bind(view).apply {
-            groupFrame.isSelected = selectedKeys.contains(group.id!!.toInt())
+            groupFrame.isSelected = selectionKey(group)?.let(selectedKeys::contains) == true
             root.applyDpadFocusHighlight()
             val titleWithCnt = "${group.title} (${group.contactsCount})"
             val groupTitle = if (textToHighlight.isEmpty()) {

@@ -11,6 +11,7 @@ import com.shomer.contacts.R
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.SelectContactsAdapter
 import com.shomer.contacts.databinding.DialogSelectContactBinding
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ContactSelection
 import com.shomer.contacts.helpers.focusItem
@@ -24,10 +25,11 @@ class SelectContactsDialog(
     private var dialog: AlertDialog? = null
     private val binding = DialogSelectContactBinding.inflate(activity.layoutInflater)
     private var initiallySelectedContacts = ArrayList<Contact>()
+    private var visibleContacts = ArrayList<Contact>()
     private var selectionSubmitted = false
 
     init {
-        var allContacts = initialContacts
+        var allContacts = ArrayList(initialContacts)
         if (selectContacts == null) {
             val contactSources = activity.getVisibleContactSources()
             allContacts = allContacts.filter { contactSources.contains(it.source) } as ArrayList<Contact>
@@ -38,15 +40,20 @@ class SelectContactsDialog(
 
             initiallySelectedContacts = allContacts.filter { it.starred == 1 } as ArrayList<Contact>
         } else {
-            initiallySelectedContacts = selectContacts
+            initiallySelectedContacts = ArrayList(selectContacts)
         }
+        visibleContacts = allContacts
 
         // if selecting multiple contacts is disabled, react on first contact click and dismiss the dialog
         val contactClickCallback: ((Contact) -> Unit)? = if (allowSelectMultiple) {
             null
         } else { contact ->
-            callback(arrayListOf(contact), arrayListOf())
-            dialog!!.dismiss()
+            val showing = dialog?.takeIf { it.isShowing }
+            if (showing != null && !selectionSubmitted && !activity.isFinishing && !activity.isDestroyed) {
+                selectionSubmitted = true
+                showing.dismiss()
+                callback(arrayListOf(contact), arrayListOf())
+            }
         }
 
         binding.apply {
@@ -82,7 +89,7 @@ class SelectContactsDialog(
                         binding.selectContactList.focusItem(0)
                     }
                 }
-                alertDialog.setOnKeyListener { _, keyCode, event -> handleSideKeys(keyCode, event) }
+                installOwnedDpadDialog(alertDialog, activity, onOtherKey = ::handleSideKeys)
             }
         }
     }
@@ -91,7 +98,7 @@ class SelectContactsDialog(
 
     private fun setupSideActions() {
         binding.apply {
-            selectContactSave.beVisibleIf(allowSelectMultiple)
+            selectContactSave.beVisibleIf(allowSelectMultiple && visibleContacts.isNotEmpty())
             selectContactSave.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_save_green))
             selectContactCancel.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_cancel_red))
             listOf(selectContactSave, selectContactCancel).forEach { it.applyDpadFocusHighlight() }
@@ -109,7 +116,8 @@ class SelectContactsDialog(
         val list = binding.selectContactList
         val onSide = binding.selectContactSave.isFocused || binding.selectContactCancel.isFocused
         val target = when {
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && list.hasFocus() -> if (allowSelectMultiple) binding.selectContactSave else binding.selectContactCancel
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && list.hasFocus() -> if (allowSelectMultiple && visibleContacts.isNotEmpty())
+                binding.selectContactSave else binding.selectContactCancel
             keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && onSide -> return true
             keyCode == KeyEvent.KEYCODE_DPAD_LEFT && onSide -> null
             else -> return false
@@ -127,10 +135,10 @@ class SelectContactsDialog(
     }
 
     private fun dialogConfirmed() {
-        if (selectionSubmitted) return
+        if (selectionSubmitted || dialog?.isShowing != true || visibleContacts.isEmpty() || activity.isFinishing || activity.isDestroyed) return
         val adapter = binding.selectContactList.adapter as? SelectContactsAdapter ?: return
         selectionSubmitted = true
-        val (added, removed) = ContactSelection.diff(initiallySelectedContacts, adapter.getSelectedItems()) {
+        val (added, removed) = ContactSelection.diffVisible(initiallySelectedContacts, adapter.getSelectedItems(), visibleContacts) {
             it.id to it.isPrivate()
         }
         ensureBackgroundThread { callback(added, removed) }

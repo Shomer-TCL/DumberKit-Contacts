@@ -251,6 +251,7 @@ class FlipSoftKeysTest {
         val dialog = requireNotNull(ShadowDialog.getLatestDialog())
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val cancel = dialog.findViewById<View>(R.id.select_contact_cancel)
+        assertEquals(View.GONE, dialog.findViewById<View>(R.id.select_contact_save).visibility)
         assertTrue("empty selection should focus the Cancel action", cancel.isFocused)
         assertTrue(cancel.performClick())
         assertTrue("Cancel closes without applying contact changes", !dialog.isShowing && !submitted)
@@ -297,5 +298,27 @@ class FlipSoftKeysTest {
         assertEquals(activity.getString(R.string.contacts_import_no_selected_file),
             org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         org.junit.Assert.assertNull(com.shomer.contacts.helpers.VCardImportJobs.get(activity).current())
+    }
+
+    @Test fun groupPickerPreservesFullIdAndSeparatesItFromTheCreateAction() {
+        val activity = open(SettingsActivity::class.java)
+        val groups = listOf(
+            org.fossify.commons.models.contacts.Group(1L, "First group"),
+            org.fossify.commons.models.contacts.Group(0x1_0000_0001L, "Large group ID"),
+            org.fossify.commons.models.contacts.Group(0xFFFF_FFFFL, "Not the Create action"),
+        )
+        val picked = mutableListOf<Long>()
+        var created = 0
+        fun clickRow(position: Int) {
+            com.shomer.contacts.dialogs.showAddContactsToGroupPicker(activity, groups, { picked.add(it) }) { created++ }
+            val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            dialog.findViewById<android.widget.RadioButton>(position)!!.performClick()
+        }
+
+        clickRow(1)
+        clickRow(2)
+        clickRow(3)
+        assertEquals(listOf(0x1_0000_0001L, 0xFFFF_FFFFL), picked)
+        assertEquals(1, created)
     }
 }
