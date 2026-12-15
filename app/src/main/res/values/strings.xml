@@ -44,6 +44,7 @@
 
     <!-- Photo -->
     <string name="remove_photo">Remove photo</string>
+    <string name="contacts_photo_retry">Could not use this photo. Choose another image and try again.</string>
     <string name="change_photo">Change photo</string>
 
     <!-- Settings -->

@@ -5,7 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
@@ -31,11 +31,18 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import com.shomer.contacts.helpers.ContactLoadGeneration
+import com.shomer.contacts.helpers.copyContactPhotoInput
+import com.shomer.contacts.helpers.MAX_CONTACT_PHOTO_INPUT_BYTES
 import com.shomer.contacts.helpers.isPublicContactReference
 import com.shomer.contacts.helpers.ContactWriteGate
 import com.shomer.contacts.helpers.ContactWriteResult
@@ -53,7 +60,6 @@ import org.fossify.commons.extensions.beInvisible
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.getCachePhoto
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getContactPublicUri
 import org.fossify.commons.extensions.getContactUriRawId
@@ -173,12 +179,15 @@ open class EditContactActivity : ContactActivity() {
         private const val TAKE_PHOTO = 1
         private const val CHOOSE_PHOTO = 2
         private const val REMOVE_PHOTO = 3
-
+        private val photoReader = ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue())
     }
 
     private var mLastSavePromptTS = 0L
     private var wasActivityInitialized = false
-    private var lastPhotoIntentUri: Uri? = null
+    private data class PhotoRequest(val kind: Int, val owner: Contact, val ticket: Long,
+        val output: File? = null, val input: File? = null)
+    private var pendingPhoto: PhotoRequest? = null
+    private var photoTicket = 0L
     private val saveGate = ContactWriteGate()
     private var sourceRevision = 0
     private var originalGroupIds = emptySet<Long?>()
@@ -243,11 +252,37 @@ open class EditContactActivity : ContactActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (resultCode == RESULT_OK) {
-            when (requestCode) {
-                INTENT_TAKE_PHOTO, INTENT_CHOOSE_PHOTO -> startCropPhotoIntent(lastPhotoIntentUri, resultData?.data)
-                INTENT_CROP_PHOTO -> updateContactPhoto(lastPhotoIntentUri.toString(), binding.contactPhoto, binding.contactPhotoBottomShadow)
+        if (requestCode !in INTENT_TAKE_PHOTO..INTENT_CROP_PHOTO) return
+        val request = pendingPhoto
+        if (request?.kind != requestCode) {
+            if (request == null && resultCode == RESULT_OK) toast(R.string.contacts_photo_retry)
+            return
+        }
+        pendingPhoto = null
+        if (resultCode != RESULT_OK || !photoRequestCurrent(request)) {
+            request.output?.delete()
+            request.input?.delete()
+            return
+        }
+        if (requestCode == INTENT_CROP_PHOTO) {
+            request.input?.delete()
+            val output = request.output
+            if (output == null) {
+                toast(R.string.contacts_photo_retry)
+                return
             }
+            readPhoto(request, onDiscard = { output.delete() }, read = {
+                if (isPhotoFile(output, verifyCrop = true)) output else null
+            }) applyPhoto@{ verified ->
+                if (verified == null) {
+                    output.delete()
+                    toast(R.string.contacts_photo_retry)
+                    return@applyPhoto
+                }
+                updateContactPhoto(getCachePhotoUri(verified).toString(), binding.contactPhoto, binding.contactPhotoBottomShadow)
+            }
+        } else {
+            prepareCrop(request, resultData?.data)
         }
     }
 
@@ -820,35 +855,105 @@ open class EditContactActivity : ContactActivity() {
         }
     }
 
-    private fun startCropPhotoIntent(primaryUri: Uri?, backupUri: Uri?) {
-        if (primaryUri == null) {
-            toast(org.fossify.commons.R.string.unknown_error_occurred)
+    private fun photoRequestCurrent(request: PhotoRequest): Boolean =
+        request.ticket == photoTicket && contact === request.owner && !isDestroyed && !isFinishing &&
+            !saveGate.active && !deleteGate.active
+
+    private fun newPhotoCache(): File {
+        val dir = File(cacheDir, "my_cache")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Photo cache unavailable")
+        return File.createTempFile("contacts-photo-", ".jpg", dir)
+    }
+
+    override fun onDestroy() {
+        photoTicket++
+        pendingPhoto?.let { request ->
+            request.input?.delete()
+            request.output?.delete()
+        }
+        pendingPhoto = null
+        super.onDestroy()
+    }
+
+    private fun isPhotoFile(file: File, verifyCrop: Boolean = false): Boolean {
+        if (file.length() !in 1L..MAX_CONTACT_PHOTO_INPUT_BYTES) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        if (!verifyCrop) return true
+        // The requested crop is 512x512. Accept reasonable vendor variance without decoding an ignored-size result.
+        val extent = maxOf(bounds.outWidth, bounds.outHeight)
+        if (extent > 2048) return false
+        val sample = when {
+            extent > 1024 -> 4
+            extent > 512 -> 2
+            else -> 1
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return false
+        decoded.recycle()
+        return true
+    }
+
+    private fun readPhoto(request: PhotoRequest, onDiscard: () -> Unit = {}, read: () -> File?,
+        complete: (File?) -> Unit) {
+        try {
+            photoReader.execute {
+                val ready = runCatching(read).getOrNull()
+                runOnUiThread {
+                    if (photoRequestCurrent(request)) {
+                        complete(ready)
+                    } else {
+                        ready?.delete()
+                        onDiscard()
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            onDiscard()
+            if (photoRequestCurrent(request)) toast(R.string.contacts_photo_retry)
+        }
+    }
+
+    private fun prepareCrop(request: PhotoRequest, reportedUri: Uri?) {
+        val cameraOutput = request.output
+        val source = reportedUri?.takeIf { it.scheme == "content" }
+        if (cameraOutput == null && source == null) {
+            toast(R.string.contacts_photo_retry)
             return
         }
-
-        var imageUri = primaryUri
-        var bitmap = MediaStore.Images.Media.getBitmap(contentResolver, primaryUri)
-        if (bitmap == null) {
-            imageUri = backupUri
+        readPhoto(request, onDiscard = { cameraOutput?.delete() }, read = {
+            if (cameraOutput != null && isPhotoFile(cameraOutput)) return@readPhoto cameraOutput
+            cameraOutput?.delete()
+            // A picker grants this app read access. Hand the crop app only our own staged copy.
+            val uri = source ?: return@readPhoto null
+            val staged = newPhotoCache()
+            var retained = false
             try {
-                bitmap = MediaStore.Images.Media.getBitmap(contentResolver, backupUri) ?: return
-            } catch (e: Exception) {
-                showErrorToast(e)
-                return
+                val input = contentResolver.openInputStream(uri) ?: throw IOException("Cannot read contact photo")
+                input.use { raw -> staged.outputStream().use { copyContactPhotoInput(raw, it) } }
+                retained = isPhotoFile(staged)
+                staged.takeIf { retained }
+            } finally {
+                if (!retained) staged.delete()
             }
-
-            // we might have received an URI which we have no permission to send further, so just copy the received image in a new uri (for example from Google Photos)
-            val newFile = getCachePhoto()
-            val fos = newFile.outputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 100, fos)
-            imageUri = getCachePhotoUri(newFile)
+        }) { photo ->
+            if (photo == null) toast(R.string.contacts_photo_retry) else startCropPhotoIntent(request, photo)
         }
+    }
 
+    private fun startCropPhotoIntent(request: PhotoRequest, input: File) {
         hideKeyboard()
-        lastPhotoIntentUri = getCachePhotoUri()
+        val output = runCatching(::newPhotoCache).getOrElse {
+            input.delete()
+            toast(R.string.contacts_photo_retry)
+            return
+        }
+        val outputUri = getCachePhotoUri(output)
+        pendingPhoto = request.copy(kind = INTENT_CROP_PHOTO, output = output, input = input)
         Intent("com.android.camera.action.CROP").apply {
-            setDataAndType(imageUri, "image/*")
-            putExtra(MediaStore.EXTRA_OUTPUT, lastPhotoIntentUri)
+            setDataAndType(getCachePhotoUri(input), "image/*")
+            putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
             putExtra("outputX", 512)
             putExtra("outputY", 512)
             putExtra("aspectX", 1)
@@ -856,16 +961,9 @@ open class EditContactActivity : ContactActivity() {
             putExtra("crop", "true")
             putExtra("scale", "true")
             putExtra("scaleUpIfNeeded", "true")
-            clipData = ClipData("Attachment", arrayOf("text/primaryUri-list"), ClipData.Item(lastPhotoIntentUri))
+            clipData = ClipData.newRawUri("Contact photo output", outputUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-
-            try {
-                startActivityForResult(this, INTENT_CROP_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+            launchPhotoIntent(this, INTENT_CROP_PHOTO)
         }
     }
 
@@ -2018,20 +2116,24 @@ open class EditContactActivity : ContactActivity() {
         resources.getDrawable(if (on) org.fossify.commons.R.drawable.ic_star_vector else org.fossify.commons.R.drawable.ic_star_outline_vector)
 
     private fun trySetPhoto() {
+        val displayed = contact ?: return
+        if (pendingPhoto != null || saveGate.active || deleteGate.active) return
         val items = arrayListOf(
             RadioItem(TAKE_PHOTO, getString(org.fossify.commons.R.string.take_photo)),
             RadioItem(CHOOSE_PHOTO, getString(org.fossify.commons.R.string.choose_photo))
         )
 
-        if (currentContactPhotoPath.isNotEmpty() || contact!!.photo != null) {
+        if (currentContactPhotoPath.isNotEmpty() || displayed.photo != null) {
             items.add(RadioItem(REMOVE_PHOTO, getString(R.string.remove_photo)))
         }
 
         DpadRadioGroupDialog(this, items) {
+            if (displayed !== contact || pendingPhoto != null || saveGate.active || deleteGate.active) return@DpadRadioGroupDialog
             when (it as Int) {
                 TAKE_PHOTO -> startTakePhotoIntent()
                 CHOOSE_PHOTO -> startChoosePhotoIntent()
                 else -> {
+                    photoTicket++
                     showPhotoPlaceholder(binding.contactPhoto)
                     binding.contactPhotoBottomShadow.beGone()
                 }
@@ -2097,40 +2199,47 @@ open class EditContactActivity : ContactActivity() {
         contact!!.notes = note
     }
 
-    private fun startTakePhotoIntent() {
-        hideKeyboard()
-        val uri = getCachePhotoUri()
-        lastPhotoIntentUri = uri
-        Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-            putExtra(MediaStore.EXTRA_OUTPUT, uri)
-
-            try {
-                startActivityForResult(this, INTENT_TAKE_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+    private fun launchPhotoIntent(intent: Intent, kind: Int) {
+        try {
+            startActivityForResult(intent, kind)
+        } catch (e: Exception) {
+            pendingPhoto?.input?.delete()
+            pendingPhoto?.output?.delete()
+            pendingPhoto = null
+            if (e is ActivityNotFoundException) toast(org.fossify.commons.R.string.no_app_found)
+            else toast(R.string.contacts_photo_retry)
         }
     }
 
-    private fun startChoosePhotoIntent() {
+    private fun startTakePhotoIntent() {
+        val target = contact ?: return
         hideKeyboard()
-        val uri = getCachePhotoUri()
-        lastPhotoIntentUri = uri
-        Intent(Intent.ACTION_PICK).apply {
-            type = "image/*"
-            clipData = ClipData("Attachment", arrayOf("text/uri-list"), ClipData.Item(uri))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        val output = runCatching(::newPhotoCache).getOrElse {
+            toast(R.string.contacts_photo_retry)
+            return
+        }
+        val uri = getCachePhotoUri(output)
+        pendingPhoto = PhotoRequest(INTENT_TAKE_PHOTO, target, ++photoTicket, output = output)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri("Contact photo output", uri)
+        launchPhotoIntent(intent, INTENT_TAKE_PHOTO)
+    }
 
-            try {
-                startActivityForResult(this, INTENT_CHOOSE_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+    private fun startChoosePhotoIntent() {
+        val target = contact ?: return
+        hideKeyboard()
+        pendingPhoto = PhotoRequest(INTENT_CHOOSE_PHOTO, target, ++photoTicket)
+        val intent = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try {
+            startActivityForResult(intent, INTENT_CHOOSE_PHOTO)
+        } catch (_: ActivityNotFoundException) {
+            // Some keypad ROMs have a Gallery picker but no generic document picker.
+            launchPhotoIntent(Intent(Intent.ACTION_PICK).setType("image/*"), INTENT_CHOOSE_PHOTO)
+        } catch (_: Exception) {
+            pendingPhoto = null
+            toast(R.string.contacts_photo_retry)
         }
     }
 

@@ -321,4 +321,21 @@ class FlipSoftKeysTest {
         assertEquals(listOf(0x1_0000_0001L, 0xFFFF_FFFFL), picked)
         assertEquals(1, created)
     }
+
+    @Test fun emptyPhotoPickerResultDoesNotLaunchCropOrChangeTheDraftPhoto() {
+        val activity = open(EditContactActivity::class.java)
+        val photo = activity.findViewById<android.widget.ImageView>(R.id.contact_photo)
+        val before = photo.drawable
+        activity.findViewById<View>(R.id.contact_change_photo).performClick()
+        val chooser = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        chooser.findViewById<android.widget.RadioButton>(1)!!.performClick()
+        val picker = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_GET_CONTENT, picker.intent.action)
+        shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, android.content.Intent())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(activity.getString(R.string.contacts_photo_retry),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        org.junit.Assert.assertNull(shadowOf(activity).nextStartedActivityForResult)
+        org.junit.Assert.assertSame(before, photo.drawable)
+    }
 }
