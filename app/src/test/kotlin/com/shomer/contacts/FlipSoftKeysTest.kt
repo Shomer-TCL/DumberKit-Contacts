@@ -201,8 +201,12 @@ class FlipSoftKeysTest {
     @Test fun invalidCustomLabelKeepsDialogOpenAndReturnsFocusToEditor() {
         val activity = open(SettingsActivity::class.java)
         val submitted = arrayListOf<String>()
-        com.shomer.contacts.dialogs.CustomLabelDialog(activity) { submitted.add(it) }
-        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        com.shomer.contacts.dialogs.CustomLabelDialog(activity) {
+            assertTrue(!dialog.isShowing)
+            submitted.add(it)
+        }
+        dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
         val input = dialog.findViewById<android.widget.EditText>(R.id.custom_label_edittext)!!
         val confirm = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
 
@@ -216,6 +220,7 @@ class FlipSoftKeysTest {
 
         input.setText("Office")
         assertTrue(confirm.performClick())
+        confirm.performClick()
         assertEquals(listOf("Office"), submitted)
         assertTrue(!dialog.isShowing)
     }
@@ -451,5 +456,20 @@ class FlipSoftKeysTest {
         chooser.cancel()
         row.performClick()
         assertEquals(0, count)
+    }
+
+    @Test fun dateEditorKeepsYearlessLeapDayAndSubmitsOnlyOnceAfterDismissal() {
+        val activity = open(SettingsActivity::class.java)
+        val dates = mutableListOf<String>()
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        com.shomer.contacts.dialogs.MyDatePickerDialog(activity, "--02-29") {
+            assertTrue(!dialog.isShowing)
+            dates.add(it)
+        }
+        dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val ok = requireNotNull(dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE))
+        ok.performClick()
+        ok.performClick()
+        assertEquals(listOf("--02-29"), dates)
     }
 }

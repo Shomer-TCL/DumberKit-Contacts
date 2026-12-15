@@ -20,6 +20,7 @@ class CustomLabelDialog(val activity: BaseSimpleActivity, val callback: (label: 
                     binding.customLabelEdittext.moveFocusOnUpDown()
                     alertDialog.showKeyboard(binding.customLabelEdittext)
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        if (!alertDialog.isShowing || activity.isFinishing || activity.isDestroyed) return@setOnClickListener
                         val label = binding.customLabelEdittext.value
                         if (label.isBlank()) {
                             binding.customLabelEdittext.requestFocus()
@@ -27,8 +28,8 @@ class CustomLabelDialog(val activity: BaseSimpleActivity, val callback: (label: 
                             return@setOnClickListener
                         }
 
-                        callback(label)
                         alertDialog.dismiss()
+                        callback(label)
                     }
                 }
             }

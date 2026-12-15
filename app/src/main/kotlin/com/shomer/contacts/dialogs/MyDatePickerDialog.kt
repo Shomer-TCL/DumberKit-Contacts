@@ -45,7 +45,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
 
     init {
         activity.getAlertDialogBuilder()
-            .setPositiveButton(org.fossify.commons.R.string.ok) { dialog, which -> dialogConfirmed() }
+            .setPositiveButton(org.fossify.commons.R.string.ok, null)
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this) { alertDialog ->
@@ -72,6 +72,12 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
                     showDate(initial.date)
                     updateYearColumnEnabled(initial.hideYear)
                     setupKeypadInput(alertDialog)
+                    alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        if (!alertDialog.isShowing || activity.isFinishing || activity.isDestroyed) return@setOnClickListener
+                        val tag = ContactDateInput(pickerDate(), binding.hideYear.isChecked).tag()
+                        alertDialog.dismiss()
+                        callback(tag)
+                    }
                 }
             }
     }
@@ -218,7 +224,4 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         return result.filter { it.isShown }.sortedBy { IntArray(2).also { pos -> it.getLocationOnScreen(pos) }[0] }
     }
 
-    private fun dialogConfirmed() {
-        callback(ContactDateInput(pickerDate(), binding.hideYear.isChecked).tag())
-    }
 }
