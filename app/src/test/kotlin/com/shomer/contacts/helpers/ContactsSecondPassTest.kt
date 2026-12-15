@@ -14,6 +14,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], manifest = Config.NONE)
 class ContactsSecondPassTest {
+    @Test fun groupCreationIgnoresRepeatedAndInactiveSubmissions() {
+        val submission = com.shomer.contacts.dialogs.GroupCreationSubmission()
+        assertFalse(submission.begin(dialogActive = false))
+        assertTrue(submission.begin(dialogActive = true))
+        assertFalse(submission.begin(dialogActive = true))
+        assertFalse(submission.begin(dialogActive = false))
+        assertTrue(com.shomer.contacts.dialogs.GroupCreationSubmission().begin(dialogActive = true))
+    }
+
     @Test fun pickerAlwaysShowsContactsAndKeepsTabsAligned() {
         assertEquals(listOf(TAB_CONTACTS), ContactPickerPolicy.tabs(TAB_GROUPS))
         assertEquals(listOf(TAB_CONTACTS, TAB_FAVORITES), ContactPickerPolicy.tabs(TAB_FAVORITES or TAB_GROUPS))

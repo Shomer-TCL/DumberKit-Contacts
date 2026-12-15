@@ -14,7 +14,20 @@ import com.shomer.contacts.R
 import com.shomer.contacts.helpers.moveFocusOnUpDown
 import com.shomer.contacts.databinding.DialogCreateNewGroupBinding
 
+/** One provider submission per create dialog, even if another selection callback arrives. */
+internal class GroupCreationSubmission {
+    private var started = false
+
+    fun begin(dialogActive: Boolean): Boolean {
+        if (!dialogActive || started) return false
+        started = true
+        return true
+    }
+}
+
 class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newGroup: Group) -> Unit) {
+    private val submission = GroupCreationSubmission()
+
     init {
         val binding = DialogCreateNewGroupBinding.inflate(activity.layoutInflater)
 
@@ -65,6 +78,8 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
     }
 
     private fun createGroupUnder(name: String, contactSource: ContactSource, dialog: AlertDialog) {
+        if (!submission.begin(dialog.isShowing && !activity.isFinishing && !activity.isDestroyed)) return
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
         ensureBackgroundThread {
             val newGroup = ContactsHelper(activity).createNewGroup(name, contactSource.name, contactSource.type)
             activity.runOnUiThread {
