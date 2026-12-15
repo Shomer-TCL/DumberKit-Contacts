@@ -81,6 +81,13 @@ class ContactsListStateTest {
         assertNull(ContactsListState.phoneQuery("Sam 123"))
     }
 
+    @Test fun localizedDecimalDigitsUseTheSamePhoneLookupAsAscii() {
+        assertEquals("+1 (234) 56-78", ContactsListState.phoneQuery("+١ (۲۳۴) ５６-٧٨"))
+        assertEquals("0123", ContactsListState.phoneQuery("०१२३"))
+        assertNull(ContactsListState.phoneQuery("Sam ١٢٣"))
+        assertNull(ContactsListState.phoneQuery("²"))
+    }
+
     @Test fun olderGroupQueryCannotReplaceNewerGroups() {
         val state = ContactsListState()
         val old = state.beginGroups()

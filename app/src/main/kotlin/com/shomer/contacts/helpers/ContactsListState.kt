@@ -36,8 +36,22 @@ internal class ContactsListState {
     companion object {
         private val whitespace = Regex("\\s+")
 
-        fun phoneQuery(text: String): String? =
-            text.takeIf { query -> query.any { it in '0'..'9' } && query.all { it in "0123456789+(). -" } }
+        fun phoneQuery(text: String): String? {
+            val normalized = StringBuilder(text.length)
+            var hasDigit = false
+            for (character in text) {
+                val digit = character.digitToIntOrNull()
+                if (digit != null) {
+                    normalized.append('0' + digit)
+                    hasDigit = true
+                } else if (character in "+(). -") {
+                    normalized.append(character)
+                } else {
+                    return null
+                }
+            }
+            return if (hasDigit) normalized.toString() else null
+        }
     }
 
     fun beginGroups() = ++groupGeneration
