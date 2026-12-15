@@ -424,4 +424,32 @@ class FlipSoftKeysTest {
         row.performClick()
         assertEquals(listOf(1L), received)
     }
+
+    @Test fun ownedRadioChoiceDismissesBeforeDispatchAndCannotFireTwice() {
+        val activity = open(SettingsActivity::class.java)
+        lateinit var chooser: androidx.appcompat.app.AlertDialog
+        val chosen = mutableListOf<Any>()
+        com.shomer.contacts.dialogs.DpadRadioGroupDialog(activity,
+            arrayListOf(org.fossify.commons.models.RadioItem(1, "Synthetic"))) { value ->
+            assertTrue(!chooser.isShowing)
+            chosen += value
+        }
+        chooser = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val row = requireNotNull(chooser.findViewById<android.widget.RadioButton>(0))
+        row.performClick()
+        row.performClick()
+        assertEquals(listOf(1), chosen)
+    }
+
+    @Test fun dismissedRadioChoiceCannotSubmitFromItsDetachedRow() {
+        val activity = open(SettingsActivity::class.java)
+        var count = 0
+        com.shomer.contacts.dialogs.DpadRadioGroupDialog(activity,
+            arrayListOf(org.fossify.commons.models.RadioItem(1, "Synthetic"))) { count++ }
+        val chooser = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val row = requireNotNull(chooser.findViewById<android.widget.RadioButton>(0))
+        chooser.cancel()
+        row.performClick()
+        assertEquals(0, count)
+    }
 }
