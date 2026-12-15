@@ -74,6 +74,7 @@ import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.cancelDpadFocusRetry
 import com.shomer.contacts.helpers.SearchResultFocus
 import com.shomer.contacts.helpers.focusedAdapterPosition
+import com.shomer.contacts.helpers.startContactTabIndex
 import com.shomer.contacts.helpers.tabsList
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Arrays
@@ -1215,33 +1216,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         findViewById(R.id.groups_fragment)
     )
 
-    private fun getDefaultTab(): Int {
-        val showTabsMask = config.showTabs
-        return when (config.defaultTab) {
-            TAB_LAST_USED -> config.lastUsedViewPagerPage
-            TAB_CONTACTS -> 0
-            TAB_FAVORITES -> if (showTabsMask and TAB_CONTACTS > 0) 1 else 0
-            else -> {
-                if (showTabsMask and TAB_GROUPS > 0) {
-                    if (showTabsMask and TAB_CONTACTS > 0) {
-                        if (showTabsMask and TAB_FAVORITES > 0) {
-                            2
-                        } else {
-                            1
-                        }
-                    } else {
-                        if (showTabsMask and TAB_FAVORITES > 0) {
-                            1
-                        } else {
-                            0
-                        }
-                    }
-                } else {
-                    0
-                }
-            }
-        }
-    }
+    private fun getDefaultTab(): Int =
+        startContactTabIndex(config.showTabs, config.defaultTab, config.lastUsedViewPagerPage)
 
     private fun checkWhatsNewDialog() {
         arrayListOf<Release>().apply {

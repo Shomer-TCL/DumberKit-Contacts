@@ -2,8 +2,27 @@ package com.shomer.contacts.helpers
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.fossify.commons.helpers.TAB_CONTACTS
+import org.fossify.commons.helpers.TAB_FAVORITES
+import org.fossify.commons.helpers.TAB_GROUPS
+import org.fossify.commons.helpers.TAB_LAST_USED
 
 class ContactsListStateTest {
+    @Test fun hiddenStartupTabFallsBackToTheFirstVisibleTab() {
+        val contactsAndGroups = TAB_CONTACTS or TAB_GROUPS
+        assertEquals(0, startContactTabIndex(contactsAndGroups, TAB_FAVORITES, 1))
+        assertEquals(1, startContactTabIndex(contactsAndGroups, TAB_GROUPS, 0))
+        assertEquals(0, startContactTabIndex(TAB_FAVORITES or TAB_GROUPS, TAB_CONTACTS, 1))
+        assertEquals(0, startContactTabIndex(0, TAB_GROUPS, 2))
+    }
+
+    @Test fun lastUsedStartupPageStaysWithinTheVisiblePager() {
+        val contactsAndGroups = TAB_CONTACTS or TAB_GROUPS
+        assertEquals(1, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, 6))
+        assertEquals(0, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, -1))
+        assertEquals(1, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, 1))
+    }
+
     @Test fun detectsOrderChangesAndRefreshesIdenticalDataWhenForced() {
         val state = ContactsListState()
         assertTrue(state.acceptSnapshot(listOf(1, 2), false))

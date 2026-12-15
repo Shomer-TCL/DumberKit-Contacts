@@ -1,5 +1,18 @@
 package com.shomer.contacts.helpers
 
+import org.fossify.commons.helpers.TAB_LAST_USED
+
+/** The stored preference is a tab ID; the pager index is among visible tabs only. */
+internal fun startContactTabIndex(visibleMask: Int, preferredTab: Int, lastPage: Int): Int {
+    val visible = tabsList.filter { it and visibleMask != 0 }
+    if (visible.isEmpty()) return 0
+    return if (preferredTab == TAB_LAST_USED) {
+        lastPage.coerceIn(0, visible.lastIndex)
+    } else {
+        visible.indexOf(preferredTab).coerceAtLeast(0)
+    }
+}
+
 internal class ContactsListState {
     private var signature: List<Int>? = null
     private var groupGeneration = 0L
