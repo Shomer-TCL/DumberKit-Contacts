@@ -21,7 +21,8 @@ The **Menu** key below is Android's `KEYCODE_MENU` or the **left soft key** (`SO
 
 ### Contact list
 
-The main screen has three tabs – Contacts, Favorites and Groups – and opens on the one you used last. The focus
+The main screen offers Contacts, Favorites and Groups. It opens on the visible default tab set in Settings,
+or the first visible tab if that default is hidden. Choose Last used to restore the previous visible tab position. The focus
 starts on the **Ab** button in the top bar, one press of ↓ takes you to the first contact.
 
 | Key | What it does |

@@ -74,11 +74,15 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                         }
                         val filename = binding.backupContactsFilename.value
                         when {
-                            filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
+                            filename.isEmpty() -> {
+                                activity.toast(org.fossify.commons.R.string.empty_name)
+                                binding.backupContactsFilename.requestFocus()
+                            }
                             filename.isAValidFilename() -> {
                                 val file = File(backupFolder, "$filename.vcf")
                                 if (file.exists() && !file.canWrite()) {
                                     activity.toast(org.fossify.commons.R.string.name_taken)
+                                    binding.backupContactsFilename.requestFocus()
                                     return@setOnClickListener
                                 }
 
@@ -104,7 +108,10 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                                 }
                             }
 
-                            else -> activity.toast(org.fossify.commons.R.string.invalid_name)
+                            else -> {
+                                activity.toast(org.fossify.commons.R.string.invalid_name)
+                                binding.backupContactsFilename.requestFocus()
+                            }
                         }
                     }
                 }

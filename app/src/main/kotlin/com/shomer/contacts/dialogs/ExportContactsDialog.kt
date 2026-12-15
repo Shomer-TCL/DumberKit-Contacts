@@ -79,11 +79,15 @@ class ExportContactsDialog(
 
                         val filename = binding.exportContactsFilename.value
                         when {
-                            filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
+                            filename.isEmpty() -> {
+                                activity.toast(org.fossify.commons.R.string.empty_name)
+                                binding.exportContactsFilename.requestFocus()
+                            }
                             filename.isAValidFilename() -> {
                                 val file = File(realPath, "$filename.vcf")
                                 if (!hidePath && file.exists()) {
                                     activity.toast(org.fossify.commons.R.string.name_taken)
+                                    binding.exportContactsFilename.requestFocus()
                                     return@setOnClickListener
                                 }
 
@@ -100,7 +104,10 @@ class ExportContactsDialog(
                                 callback(file, approved)
                             }
 
-                            else -> activity.toast(org.fossify.commons.R.string.invalid_name)
+                            else -> {
+                                activity.toast(org.fossify.commons.R.string.invalid_name)
+                                binding.exportContactsFilename.requestFocus()
+                            }
                         }
                     }
                 }
