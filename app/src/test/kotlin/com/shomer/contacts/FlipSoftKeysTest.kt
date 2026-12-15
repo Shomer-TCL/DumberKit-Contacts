@@ -11,6 +11,9 @@ import android.widget.TextView
 import com.shomer.contacts.activities.EditContactActivity
 import com.shomer.contacts.activities.MainActivity
 import com.shomer.contacts.activities.SettingsActivity
+import com.shomer.contacts.adapters.ViewPagerAdapter
+import com.shomer.contacts.extensions.config
+import com.shomer.contacts.helpers.tabsList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -86,6 +89,45 @@ class FlipSoftKeysTest {
         assertTrue("not on key down", !a.isFinishing)
         key(a, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SOFT_RIGHT, pressedAt)
         assertTrue("finished on key up", a.isFinishing)
+    }
+
+    @Test fun inactiveHorizontalPressesDoNotSwitchContactTabs() {
+        val activity = open(MainActivity::class.java)
+        val pager = activity.findViewById<androidx.viewpager.widget.ViewPager>(R.id.view_pager)
+        // MainActivity installs this adapter from a global layout callback; setup() alone
+        // does not run that callback in Robolectric. Install the same real adapter here.
+        val adapter = ViewPagerAdapter(activity, tabsList, activity.config.showTabs)
+        pager.adapter = adapter
+        val decor = activity.window.decorView
+        decor.measure(
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY)
+        )
+        decor.layout(0, 0, 240, 320)
+        val count = adapter.count
+        assertTrue("precondition: more than one visible tab", count > 1)
+        pager.isFocusableInTouchMode = true
+        pager.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        assertTrue(pager.requestFocusFromTouch())
+        assertTrue(pager.isFocused)
+        // Robolectric 4.13 shadows Activity.getCurrentFocus independently of the real View hierarchy.
+        shadowOf(activity).setCurrentFocus(pager)
+        assertTrue("precondition: Activity must report pager focus", activity.currentFocus === pager)
+
+        val from = pager.currentItem
+        val time = SystemClock.uptimeMillis()
+        fun right(repeats: Int, flags: Int): Boolean {
+            val down = KeyEvent(time, time, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, repeats)
+            val event = KeyEvent.changeFlags(down, flags)
+            assertEquals("precondition: event cancellation", (flags and KeyEvent.FLAG_CANCELED) != 0, event.isCanceled)
+            return activity.dispatchKeyEvent(event)
+        }
+        assertTrue(right(0, KeyEvent.FLAG_CANCELED))
+        assertEquals(from, pager.currentItem)
+        assertTrue(right(1, 0))
+        assertEquals(from, pager.currentItem)
+        assertTrue(right(0, 0))
+        assertEquals((from + 1) % count, pager.currentItem)
     }
 
     @Test fun barAddedOncePerScreen() {

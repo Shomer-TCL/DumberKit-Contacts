@@ -749,8 +749,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
                     if (direction == GridTabNavigation.Step.WITHIN_ROW) return false
                 }
 
-                // one tab per press: a held arrow doesn't race through the tabs
-                if (event.repeatCount > 0) {
+                // Only a fresh, uncancelled press can switch tabs.
+                if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
                     return true
                 }
                 return switchTab(if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
