@@ -13,13 +13,12 @@ import com.shomer.contacts.databinding.DialogChooseSocialBinding
 import com.shomer.contacts.databinding.ItemChooseSocialBinding
 import com.shomer.contacts.extensions.getPackageDrawable
 
-class ChooseSocialDialog(val activity: Activity, actions: ArrayList<SocialAction>, val callback: (action: SocialAction) -> Unit) {
+class ChooseSocialDialog(val activity: Activity, actions: List<SocialAction>, val callback: (action: SocialAction) -> Unit) {
     private lateinit var dialog: AlertDialog
 
     init {
         val binding = DialogChooseSocialBinding.inflate(activity.layoutInflater)
-        actions.sortBy { it.type }
-        actions.forEach { action ->
+        actions.sortedBy { it.type }.forEach { action ->
             val item = ItemChooseSocialBinding.inflate(activity.layoutInflater).apply {
                 itemSocialLabel.text = action.label
                 root.setOnClickListener {

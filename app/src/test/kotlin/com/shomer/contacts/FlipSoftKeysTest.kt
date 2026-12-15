@@ -158,6 +158,24 @@ class FlipSoftKeysTest {
         assertEquals((from + 1) % count, pager.currentItem)
     }
 
+    @Test fun socialPickerSortsItsRowsWithoutReorderingCallerActions() {
+        val activity = open(SettingsActivity::class.java)
+        val later = org.fossify.commons.models.contacts.SocialAction(1, 2, "Later", "test/type", 1L, "invalid.example")
+        val earlier = org.fossify.commons.models.contacts.SocialAction(2, 1, "Earlier", "test/type", 2L, "invalid.example")
+        val actions = arrayListOf(later, earlier)
+        var selected: org.fossify.commons.models.contacts.SocialAction? = null
+        com.shomer.contacts.dialogs.ChooseSocialDialog(activity, actions) { selected = it }
+        val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        val rows = dialog.findViewById<android.view.ViewGroup>(R.id.dialog_choose_social)!!
+        val first = rows.getChildAt(0)
+
+        assertEquals(listOf(later, earlier), actions)
+        assertEquals("Earlier", first.findViewById<TextView>(R.id.item_social_label).text.toString())
+        assertTrue(first.performClick())
+        assertEquals(earlier, selected)
+        assertTrue(!dialog.isShowing)
+    }
+
     @Test fun invalidCustomLabelKeepsDialogOpenAndReturnsFocusToEditor() {
         val activity = open(SettingsActivity::class.java)
         val submitted = arrayListOf<String>()
