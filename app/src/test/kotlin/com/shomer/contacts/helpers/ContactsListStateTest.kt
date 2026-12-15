@@ -2,6 +2,10 @@ package com.shomer.contacts.helpers
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.fossify.commons.helpers.SORT_BY_FIRST_NAME
+import org.fossify.commons.helpers.SORT_BY_SURNAME
+import org.fossify.commons.helpers.SORT_DESCENDING
+import org.fossify.commons.helpers.SORT_BY_DATE_CREATED
 import org.fossify.commons.helpers.TAB_CONTACTS
 import org.fossify.commons.helpers.TAB_FAVORITES
 import org.fossify.commons.helpers.TAB_GROUPS
@@ -21,6 +25,14 @@ class ContactsListStateTest {
         assertEquals(1, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, 6))
         assertEquals(0, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, -1))
         assertEquals(1, startContactTabIndex(contactsAndGroups, TAB_LAST_USED, 1))
+    }
+
+    @Test fun changingNameDisplayPreservesExplicitSortModeAndDirection() {
+        assertEquals(SORT_BY_SURNAME or SORT_DESCENDING, nameDisplaySorting(SORT_BY_FIRST_NAME or SORT_DESCENDING, true))
+        assertEquals(SORT_BY_FIRST_NAME, nameDisplaySorting(SORT_BY_SURNAME, false))
+        val newestFirst = SORT_BY_DATE_CREATED or SORT_DESCENDING
+        assertEquals(newestFirst, nameDisplaySorting(newestFirst, true))
+        assertEquals(newestFirst, nameDisplaySorting(newestFirst, false))
     }
 
     @Test fun detectsOrderChangesAndRefreshesIdenticalDataWhenForced() {

@@ -31,6 +31,7 @@ import com.shomer.contacts.helpers.AVOID_CHANGING_TEXT_TAG
 import com.shomer.contacts.helpers.AVOID_CHANGING_VISIBILITY_TAG
 import com.shomer.contacts.helpers.Config
 import com.shomer.contacts.helpers.ContactsListState
+import com.shomer.contacts.helpers.nameDisplaySorting
 import com.shomer.contacts.helpers.GROUP
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.makeRoundAddButton
@@ -153,7 +154,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     fun startNameWithSurnameChanged(startNameWithSurname: Boolean) {
         if (this !is GroupsFragment) {
             (innerBinding.fragmentList.adapter as? ContactsAdapter)?.apply {
-                config.sorting = if (startNameWithSurname) SORT_BY_SURNAME else SORT_BY_FIRST_NAME
+                config.sorting = nameDisplaySorting(config.sorting, startNameWithSurname)
                 (this@MyViewPagerFragment.activity!! as MainActivity).refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
             }
         }

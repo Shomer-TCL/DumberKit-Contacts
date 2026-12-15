@@ -1,5 +1,8 @@
 package com.shomer.contacts.helpers
 
+import org.fossify.commons.helpers.SORT_BY_FIRST_NAME
+import org.fossify.commons.helpers.SORT_BY_SURNAME
+import org.fossify.commons.helpers.SORT_DESCENDING
 import org.fossify.commons.helpers.TAB_LAST_USED
 
 /** The stored preference is a tab ID; the pager index is among visible tabs only. */
@@ -10,6 +13,16 @@ internal fun startContactTabIndex(visibleMask: Int, preferredTab: Int, lastPage:
         lastPage.coerceIn(0, visible.lastIndex)
     } else {
         visible.indexOf(preferredTab).coerceAtLeast(0)
+    }
+}
+
+/** Displaying surname first only changes the corresponding name sort, never direction or another sort mode. */
+internal fun nameDisplaySorting(current: Int, surnameFirst: Boolean): Int {
+    val direction = current and SORT_DESCENDING
+    return when (current and SORT_DESCENDING.inv()) {
+        SORT_BY_FIRST_NAME, SORT_BY_SURNAME ->
+            (if (surnameFirst) SORT_BY_SURNAME else SORT_BY_FIRST_NAME) or direction
+        else -> current
     }
 }
 
