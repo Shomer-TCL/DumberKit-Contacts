@@ -26,12 +26,17 @@ class SelectGroupsDialog internal constructor(
     private val checkboxes = ArrayList<MyAppCompatCheckbox>()
     private var groups = ArrayList<Group>()
     private var dialog: AlertDialog? = null
+    private var initialized = false
 
     init {
         loadGroups {
-            groups = ArrayList(it)
+            val snapshot = ArrayList(it)
             activity.runOnUiThread {
-                initDialog()
+                if (!initialized && !activity.isFinishing && !activity.isDestroyed) {
+                    initialized = true
+                    groups = snapshot
+                    initDialog()
+                }
             }
         }
     }

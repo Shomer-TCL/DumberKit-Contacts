@@ -89,4 +89,25 @@ class AtomicEditorAndProviderDeadlineTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(11))
         assertEquals(1, timedOut)
     }
+
+    @Test fun backupDiscoveryCancelsItsFutureAndOnlyItsOwnProviderSignal() {
+        val dispatched = ArrayDeque<Runnable>()
+        val executor = java.util.concurrent.Executor { dispatched.addLast(it) }
+        val first = BackupDiscoveryRequest(executor)
+        val second = BackupDiscoveryRequest(executor)
+        val firstFuture = java.util.concurrent.FutureTask(Runnable {}, Unit)
+        val secondFuture = java.util.concurrent.FutureTask(Runnable {}, Unit)
+        first.task = firstFuture
+        second.task = secondFuture
+
+        first.cancel()
+        first.cancel()
+        assertTrue(firstFuture.isCancelled)
+        assertFalse(first.signal.isCanceled)
+        assertEquals(1, dispatched.size)
+        dispatched.removeFirst().run()
+        assertTrue(first.signal.isCanceled)
+        assertFalse(second.signal.isCanceled)
+        assertFalse(secondFuture.isCancelled)
+    }
 }

@@ -270,4 +270,32 @@ class FlipSoftKeysTest {
         assertEquals(1, bars)
     }
     // END AFTER-ONLY
+
+    @Test fun lateGroupPickerCompletionCannotOpenADialogAfterEditorIsDestroyed() {
+        val controller = Robolectric.buildActivity(EditContactActivity::class.java).setup()
+        val activity = controller.get()
+        var loaded: ((ArrayList<org.fossify.commons.models.contacts.Group>) -> Unit)? = null
+        com.shomer.contacts.dialogs.SelectGroupsDialog(activity, arrayListOf(), { loaded = it }) {
+            error("Closed picker must not confirm")
+        }
+        val previous = ShadowDialog.getLatestDialog()
+        controller.pause().stop().destroy()
+        checkNotNull(loaded).invoke(arrayListOf(org.fossify.commons.models.contacts.Group(1L, "Synthetic")))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.junit.Assert.assertSame(previous, ShadowDialog.getLatestDialog())
+    }
+
+    @Test fun successfulFilePickerWithNoUriShowsAnActionableErrorWithoutStartingImport() {
+        val activity = open(SettingsActivity::class.java)
+        activity.findViewById<View>(R.id.contacts_import_holder).performClick()
+        val choices = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        choices.findViewById<android.widget.RadioButton>(0)!!.performClick()
+        val picker = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(android.content.Intent.ACTION_GET_CONTENT, picker.intent.action)
+        shadowOf(activity).receiveResult(picker.intent, Activity.RESULT_OK, android.content.Intent())
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(activity.getString(R.string.contacts_import_no_selected_file),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        org.junit.Assert.assertNull(com.shomer.contacts.helpers.VCardImportJobs.get(activity).current())
+    }
 }

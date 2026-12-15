@@ -34,11 +34,10 @@ import com.shomer.contacts.helpers.ContactSetSelection
 import com.shomer.contacts.helpers.ContactSetTooLargeException
 import com.shomer.contacts.helpers.VerifiedContactSet
 import com.shomer.contacts.helpers.ProviderLoadDeadline
-import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import java.lang.ref.WeakReference
-import java.util.concurrent.Future
+import com.shomer.contacts.helpers.BackupDiscoveryRequest
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -68,7 +67,7 @@ class SettingsActivity : SimpleActivity() {
     private val pendingExportSources = PendingExportSources()
     private var pendingExportName: String? = null
     private val manifestDeadline = ProviderLoadDeadline()
-    private var manifestRequest: Future<*>? = null
+    private var manifestRequest: BackupDiscoveryRequest? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -455,6 +454,8 @@ class SettingsActivity : SimpleActivity() {
                 PICK_IMPORT_SET_FOLDER)
         } catch (_: ActivityNotFoundException) {
             toast(org.fossify.commons.R.string.system_service_disabled, Toast.LENGTH_LONG)
+        } catch (_: SecurityException) {
+            toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
         }
     }
 
@@ -462,26 +463,27 @@ class SettingsActivity : SimpleActivity() {
         cancelManifestDiscovery()
         val owner = WeakReference(this)
         val app = applicationContext
-        val signal = CancellationSignal()
+        val discovery = BackupDiscoveryRequest()
         val handler = Handler(Looper.getMainLooper())
         val request = manifestDeadline.begin {
-            manifestRequest?.cancel(true)
-            manifestRequest = null
+            cancelManifestRequest()
             toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
         }
         try {
-            manifestRequest = manifestDiscovery.submit {
-                val result = runCatching { VerifiedContactSet.manifestNames(app, tree, signal) }
+            discovery.task = manifestDiscovery.submit {
+                val result = runCatching { VerifiedContactSet.manifestNames(app, tree, discovery.signal) }
                 handler.post { owner.get()?.finishBackupDiscovery(request, tree, result) }
             }
+            manifestRequest = discovery
         } catch (_: RejectedExecutionException) {
             finishBackupDiscovery(request, tree, Result.failure(IllegalStateException("Backup folder is busy")))
         }
     }
 
     private fun finishBackupDiscovery(request: Long, tree: Uri, result: Result<List<String>>) {
-        if (!manifestDeadline.finish(request) || isFinishing || isDestroyed) return
+        if (!manifestDeadline.finish(request)) return
         manifestRequest = null
+        if (isFinishing || isDestroyed) return
         val names = result.getOrNull()
         when {
             names == null || names.size > 64 -> toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
@@ -499,8 +501,13 @@ class SettingsActivity : SimpleActivity() {
 
     private fun cancelManifestDiscovery() {
         manifestDeadline.cancel()
-        manifestRequest?.cancel(true)
+        cancelManifestRequest()
+    }
+
+    private fun cancelManifestRequest() {
+        val pending = manifestRequest
         manifestRequest = null
+        pending?.cancel()
     }
 
     override fun onStop() {
@@ -606,9 +613,13 @@ class SettingsActivity : SimpleActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
         if (requestCode == PICK_IMPORT_SOURCE_INTENT && resultCode == Activity.RESULT_OK) {
-            resultData?.data?.let { tryImportContactsFromFile(it) {} }
+            val uri = resultData?.data
+            if (uri == null) toast(R.string.contacts_import_no_selected_file, Toast.LENGTH_LONG)
+            else tryImportContactsFromFile(uri) {}
         } else if (requestCode == PICK_IMPORT_SET_FOLDER && resultCode == Activity.RESULT_OK) {
-            resultData?.data?.let(::findBackupSets)
+            val uri = resultData?.data
+            if (uri == null) toast(R.string.contacts_set_folder_error, Toast.LENGTH_LONG)
+            else findBackupSets(uri)
         } else if (requestCode == PICK_EXPORT_FILE_INTENT) {
             val sources = pendingExportSources.take()
             val name = pendingExportName.also { pendingExportName = null }

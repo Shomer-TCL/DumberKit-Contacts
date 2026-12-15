@@ -1,5 +1,6 @@
 <resources>
     <string name="contacts_import_choose_type">Import contacts</string>
+    <string name="contacts_import_no_selected_file">No vCard file was returned. Choose a file and try again.</string>
     <string name="contacts_import_single_vcard">One vCard file</string>
     <string name="contacts_import_backup_set">Verified backup set</string>
     <string name="contacts_set_choose_manifest">Choose a backup set</string>

@@ -212,15 +212,17 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onResume() {
         super.onResume()
-        if (storedShowPhoneNumbers != config.showPhoneNumbers) {
-            System.exit(0)
-            return
-        }
-
         if (storedShowTabs != config.showTabs) {
             config.lastUsedViewPagerPage = 0
             finish()
             startActivity(intent)
+            return
+        }
+
+        if (storedShowPhoneNumbers != config.showPhoneNumbers) {
+            // Row layouts are constructed with this setting. Reload this screen, not the app process.
+            storedShowPhoneNumbers = config.showPhoneNumbers
+            recreate()
             return
         }
 
