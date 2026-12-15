@@ -570,4 +570,38 @@ class FlipSoftKeysTest {
         requireNotNull(stale.findViewById<View>(0)).performClick()
         assertEquals(listOf(first, second), chosen)
     }
+
+    @Test fun closingAnEmptyFilteredContactSearchRestoresItsFieldHint() {
+        val activity = open(MainActivity::class.java)
+        val fragment = activity.layoutInflater.inflate(R.layout.fragment_contacts, null) as
+            com.shomer.contacts.fragments.ContactsFragment
+        fragment.setupFragment(activity)
+        val initialTabs = activity.config.showTabs
+        activity.config.showTabs = initialTabs or org.fossify.commons.helpers.TAB_CONTACTS
+        try {
+            val hint = activity.getString(R.string.no_contacts_with_emails)
+            fragment.refreshContacts(arrayListOf(), placeholderText = hint, visibleSources = emptyList())
+            val text = requireNotNull(fragment.findViewById<TextView>(R.id.fragment_placeholder))
+            assertEquals(hint, text.text.toString())
+            fragment.onSearchQueryChanged("synthetic")
+            assertEquals(activity.getString(R.string.contacts_searching), text.text.toString())
+            fragment.onSearchClosed()
+            assertEquals(hint, text.text.toString())
+            assertEquals(View.GONE, requireNotNull(fragment.findViewById<View>(R.id.fragment_placeholder_2)).visibility)
+        } finally {
+            fragment.onSearchClosed()
+            activity.config.showTabs = initialTabs
+        }
+    }
+
+    @Test fun leavingGroupSearchRestoresOrdinaryEmptyGroupLabel() {
+        val activity = open(MainActivity::class.java)
+        val fragment = activity.layoutInflater.inflate(R.layout.fragment_groups, null) as
+            com.shomer.contacts.fragments.GroupsFragment
+        fragment.setupFragment(activity)
+        val text = requireNotNull(fragment.findViewById<TextView>(R.id.fragment_placeholder))
+        text.setText(org.fossify.commons.R.string.no_items_found)
+        fragment.onSearchClosed()
+        assertEquals(activity.getString(R.string.no_group_created), text.text.toString())
+    }
 }

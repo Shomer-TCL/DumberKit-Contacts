@@ -27,7 +27,6 @@ import com.shomer.contacts.adapters.GroupsAdapter
 import com.shomer.contacts.databinding.FragmentLayoutBinding
 import com.shomer.contacts.databinding.FragmentLettersLayoutBinding
 import com.shomer.contacts.extensions.config
-import com.shomer.contacts.helpers.AVOID_CHANGING_TEXT_TAG
 import com.shomer.contacts.helpers.AVOID_CHANGING_VISIBILITY_TAG
 import com.shomer.contacts.helpers.Config
 import com.shomer.contacts.helpers.ContactsListState
@@ -83,6 +82,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     }
     private var contactsIgnoringSearch = listOf<Contact>()
     private var groupsIgnoringSearch = listOf<Group>()
+    private var listPlaceholderOverride: String? = null
     private lateinit var config: Config
     protected lateinit var innerBinding: Binding
 
@@ -117,18 +117,27 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                 }
 
                 is FavoritesFragment -> {
-                    innerBinding.fragmentPlaceholder.text = activity.getString(R.string.no_favorites)
                     innerBinding.fragmentPlaceholder2.makeRoundAddButton(activity.getString(org.fossify.commons.R.string.add_favorites))
                     innerBinding.fragmentFab.contentDescription = activity.getString(org.fossify.commons.R.string.add_favorites)
                 }
 
                 is GroupsFragment -> {
-                    innerBinding.fragmentPlaceholder.text = activity.getString(R.string.no_group_created)
                     innerBinding.fragmentPlaceholder2.makeRoundAddButton(activity.getString(R.string.create_group))
                     innerBinding.fragmentFab.contentDescription = activity.getString(R.string.create_group)
                 }
             }
+            restoreListPlaceholder()
         }
+    }
+
+    private fun restoreListPlaceholder() {
+        innerBinding.fragmentPlaceholder.text = listPlaceholderOverride ?: context.getString(
+            when (this) {
+                is FavoritesFragment -> R.string.no_favorites
+                is GroupsFragment -> R.string.no_group_created
+                else -> org.fossify.commons.R.string.no_contacts_found
+            }
+        )
     }
 
     fun setupColors(textColor: Int, adjustedPrimaryColor: Int) {
@@ -199,17 +208,18 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         owner.runOnUiThread {
             if (owner.isFinishing || owner.isDestroyed || activity !== owner) return@runOnUiThread
             allContacts = contacts
+            // Remember the resting list hint even if these rows are unchanged or a search is active.
+            listPlaceholderOverride = placeholderText
+            if (placeholderText != null) {
+                innerBinding.fragmentPlaceholder2.beGone()
+                innerBinding.fragmentPlaceholder2.tag = AVOID_CHANGING_VISIBILITY_TAG
+            }
+            if (listState.query == null) restoreListPlaceholder()
+
             val force = skipHashComparing || forceListRedraw || filtered.isEmpty()
             skipHashComparing = false
             if (!listState.acceptSnapshot(orderedContent, force)) return@runOnUiThread
             setupContacts(filtered)
-
-            if (placeholderText != null) {
-                innerBinding.fragmentPlaceholder.text = placeholderText
-                innerBinding.fragmentPlaceholder.tag = AVOID_CHANGING_TEXT_TAG
-                innerBinding.fragmentPlaceholder2.beGone()
-                innerBinding.fragmentPlaceholder2.tag = AVOID_CHANGING_VISIBILITY_TAG
-            }
         }
     }
 
@@ -429,9 +439,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
             setupViewVisibility(groupsIgnoringSearch.isNotEmpty())
         }
 
-        if (this is FavoritesFragment && innerBinding.fragmentPlaceholder.tag != AVOID_CHANGING_TEXT_TAG) {
-            innerBinding.fragmentPlaceholder.text = activity?.getString(R.string.no_favorites)
-        }
+        restoreListPlaceholder()
     }
 
     fun setupViewVisibility(hasItemsToShow: Boolean) {
