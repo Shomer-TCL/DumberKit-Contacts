@@ -33,6 +33,7 @@ import com.shomer.contacts.databinding.*
 import com.shomer.contacts.dialogs.ChooseSocialDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
 import com.shomer.contacts.dialogs.showDetailTextNumberPicker
+import com.shomer.contacts.dialogs.showDetailEmailPicker
 import com.shomer.contacts.extensions.*
 import com.shomer.contacts.dpad.isMenuKey
 import com.shomer.contacts.dpad.ReleaseKeyPress
@@ -258,7 +259,13 @@ open class ViewContactActivity : ContactActivity() {
                 }
             }
         }
-        binding.contactSendEmail.setOnClickListener { trySendEmail() }
+        binding.contactSendEmail.setOnClickListener {
+            val displayed = contact ?: return@setOnClickListener
+            val addresses = displayed.emails.map { it.value }
+            showDetailEmailPicker(this, addresses, {
+                contact === displayed && !deleteGate.active && displayed.emails.map { it.value } == addresses
+            }) { sendEmailIntent(it) }
+        }
 
         binding.contactSendSms.setOnLongClickListener { toast(org.fossify.commons.R.string.send_sms); true; }
         binding.contactStartCall.setOnLongClickListener { toast(org.fossify.commons.R.string.call_contact); true; }
@@ -658,18 +665,23 @@ open class ViewContactActivity : ContactActivity() {
     // a contact cannot have different emails per contact source. Such contacts are handled as separate ones, not duplicates of each other
     private fun setupEmails() {
         binding.contactEmailsHolder.removeAllViews()
-        val emails = contact!!.emails
+        val displayed = contact ?: return
+        val emails = displayed.emails
         if (emails.isNotEmpty() && showFields and SHOW_EMAILS_FIELD != 0) {
             emails.forEach {
                 ItemViewEmailBinding.inflate(layoutInflater, binding.contactEmailsHolder, false).apply {
                     val email = it
                     binding.contactEmailsHolder.addView(root)
-                    contactEmail.text = email.value
+                    val address = email.value
+                    contactEmail.text = address
                     contactEmailType.text = getEmailTypeText(email.type, email.label)
-                    root.copyOnLongClick(email.value)
+                    root.copyOnLongClick(address)
 
                     root.setOnClickListener {
-                        sendEmailIntent(email.value)
+                        if (root.isAttachedToWindow && !isFinishing && !isDestroyed && !deleteGate.active &&
+                            contact === displayed && displayed.emails.any { it.value == address }) {
+                            sendEmailIntent(address)
+                        }
                     }
                 }
             }

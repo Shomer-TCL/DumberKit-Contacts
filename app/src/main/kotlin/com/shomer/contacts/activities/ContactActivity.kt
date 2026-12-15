@@ -26,7 +26,6 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.Target
 import com.shomer.contacts.dpad.showOwnedDpadConfirmation
-import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.getContrastColor
@@ -34,7 +33,6 @@ import org.fossify.commons.extensions.getNameLetter
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.insetsController
 import org.fossify.commons.extensions.realScreenSize
-import org.fossify.commons.extensions.sendEmailIntent
 import org.fossify.commons.extensions.setNavigationBarAppearance
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.hasContactPermissions
@@ -46,7 +44,6 @@ import com.shomer.contacts.helpers.ContactRevision
 import com.shomer.contacts.helpers.prepareContactDeletion
 import com.shomer.contacts.helpers.deleteConfirmedContact
 import org.fossify.commons.helpers.letterBackgroundColors
-import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.R
 import com.shomer.contacts.extensions.shareContacts
@@ -190,22 +187,6 @@ abstract class ContactActivity : SimpleActivity() {
 
     fun shareContact(contact: Contact) {
         shareContacts(arrayListOf(contact))
-    }
-
-    fun trySendEmail() {
-        val emails = contact!!.emails
-        if (emails.size == 1) {
-            sendEmailIntent(emails.first().value)
-        } else if (emails.size > 1) {
-            val items = ArrayList<RadioItem>()
-            emails.forEachIndexed { index, email ->
-                items.add(RadioItem(index, email.value, email.value))
-            }
-
-            DpadRadioGroupDialog(this, items) {
-                sendEmailIntent(it as String)
-            }
-        }
     }
 
     fun getEmailTypeText(type: Int, label: String): String {

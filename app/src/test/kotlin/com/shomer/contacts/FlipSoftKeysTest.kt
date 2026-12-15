@@ -545,4 +545,29 @@ class FlipSoftKeysTest {
         assertEquals(listOf(single.value, primary.value), chosen)
         org.junit.Assert.assertSame(previous, ShadowDialog.getLatestDialog())
     }
+
+    @Test fun detailEmailAddressesRemainExactAndOnlyCurrentChooserCanCompose() {
+        val activity = open(SettingsActivity::class.java)
+        val first = "first+label@example.test"
+        val second = "second@example.test"
+        val chosen = mutableListOf<String>()
+        var stillCurrent = true
+        val previous = ShadowDialog.getLatestDialog()
+        com.shomer.contacts.dialogs.showDetailEmailPicker(activity, listOf(first), { stillCurrent }) { chosen.add(it) }
+        assertEquals(listOf(first), chosen)
+        org.junit.Assert.assertSame(previous, ShadowDialog.getLatestDialog())
+
+        fun openMultiple() {
+            com.shomer.contacts.dialogs.showDetailEmailPicker(activity, listOf(first, second), { stillCurrent }) { chosen.add(it) }
+        }
+        openMultiple()
+        val current = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        requireNotNull(current.findViewById<View>(1)).performClick()
+        assertEquals(listOf(first, second), chosen)
+        openMultiple()
+        val stale = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        stillCurrent = false
+        requireNotNull(stale.findViewById<View>(0)).performClick()
+        assertEquals(listOf(first, second), chosen)
+    }
 }
