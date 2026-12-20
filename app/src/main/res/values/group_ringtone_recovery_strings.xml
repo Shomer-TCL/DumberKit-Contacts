@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="contacts_group_ringtone_retry">Ringtone choice expired. Review the group and choose a ringtone again.</string>
+    <string name="contacts_group_ringtone_interrupted">Ringtone changes were interrupted. Review the group before trying again.</string>
+</resources>

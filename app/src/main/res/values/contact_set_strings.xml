@@ -1,0 +1,14 @@
+<resources>
+    <string name="contacts_import_choose_type">Import contacts</string>
+    <string name="contacts_import_no_selected_file">No vCard file was returned. Choose a file and try again.</string>
+    <string name="contacts_import_single_vcard">One vCard file</string>
+    <string name="contacts_import_backup_set">Verified backup set</string>
+    <string name="contacts_set_choose_manifest">Choose a backup set</string>
+    <string name="contacts_set_no_manifest">No completed Contacts backup set was found in this folder.</string>
+    <string name="contacts_set_folder_error">Could not read this backup folder. Choose a folder containing the manifest and all its vCards.</string>
+    <string name="contacts_set_confirm">Verify every vCard in this backup set, then add its contacts to this phone? Existing contacts will not be replaced. Some may look like duplicates.</string>
+    <string name="contacts_set_verifying">Verifying backup set…</string>
+    <string name="contacts_set_invalid">Could not verify this backup set. Keep the original filenames in the same folder. The set can contain up to 32 parts and 128 MB. %1$s</string>
+    <string name="contacts_import_no_local_target">Could not find an available local contacts account. Check Contacts permission and try again.</string>
+    <string name="contacts_set_export_too_large">This backup would exceed 32 files or 128 MB. Choose fewer accounts and export them separately.</string>
+</resources>

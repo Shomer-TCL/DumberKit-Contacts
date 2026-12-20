@@ -25,22 +25,25 @@ import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.Target
-import org.fossify.commons.dialogs.ConfirmationDialog
-import com.shomer.contacts.dialogs.DpadRadioGroupDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.getContrastColor
 import org.fossify.commons.extensions.getNameLetter
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.insetsController
-import org.fossify.commons.extensions.launchSendSMSIntent
 import org.fossify.commons.extensions.realScreenSize
-import org.fossify.commons.extensions.sendEmailIntent
 import org.fossify.commons.extensions.setNavigationBarAppearance
 import org.fossify.commons.extensions.showErrorToast
-import org.fossify.commons.helpers.ContactsHelper
+import org.fossify.commons.extensions.hasContactPermissions
+import org.fossify.commons.extensions.toast
+import org.fossify.commons.helpers.ensureBackgroundThread
+import com.shomer.contacts.helpers.ContactWriteGate
+import com.shomer.contacts.helpers.ContactsChanges
+import com.shomer.contacts.helpers.ContactRevision
+import com.shomer.contacts.helpers.prepareContactDeletion
+import com.shomer.contacts.helpers.deleteConfirmedContact
 import org.fossify.commons.helpers.letterBackgroundColors
-import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.R
 import com.shomer.contacts.extensions.shareContacts
@@ -51,6 +54,7 @@ abstract class ContactActivity : SimpleActivity() {
         protected const val INTENT_SELECT_RINGTONE = 600
     }
 
+    internal val deleteGate = ContactWriteGate()
     protected var contact: Contact? = null
     protected var originalRingtone: String? = null
     protected var currentContactPhotoPath = ""
@@ -129,55 +133,60 @@ abstract class ContactActivity : SimpleActivity() {
             }).into(photoView)
     }
 
-    fun deleteContact() {
-        ConfirmationDialog(this) {
-            if (contact != null) {
-                ContactsHelper(this).deleteContact(contact!!, false) {
-                    finish()
+    private var deletePreviewOpen = false
+
+    internal fun confirmContactDeletion(targets: List<Contact>, editorRevision: ContactRevision? = null,
+        fromEditor: Boolean = false,
+        mayDelete: () -> Boolean = { true }) {
+        if (targets.isEmpty() || deleteGate.active || deletePreviewOpen) return
+        val distinctTargets = targets.distinctBy { it.isPrivate() to it.id }
+        if (distinctTargets.any { !it.isPrivate() } && !hasContactPermissions()) {
+            toast(R.string.contact_write_permission_required)
+            return
+        }
+        if (!deleteGate.begin()) return
+        ensureBackgroundThread {
+            val snapshots = distinctTargets.map { runCatching { prepareContactDeletion(it, editorRevision, fromEditor) }.getOrNull() }
+            runOnUiThread {
+                deleteGate.finish()
+                if (isFinishing || isDestroyed || !mayDelete() || !hasWindowFocus()) return@runOnUiThread
+                if (snapshots.any { it == null }) {
+                    toast(R.string.contacts_delete_review_again)
+                    return@runOnUiThread
                 }
+                val message = getString(org.fossify.commons.R.string.proceed_with_deletion) +
+                    if (distinctTargets.size > 1) "\n\n${getString(R.string.delete_from_all_sources)}" else ""
+                deletePreviewOpen = true
+                val dialog = showOwnedDpadConfirmation(this, message) {
+                    if (isFinishing || isDestroyed || !mayDelete() || !deleteGate.begin()) return@showOwnedDpadConfirmation
+                    ensureBackgroundThread {
+                        val deleted = snapshots.filterNotNull().map { runCatching { deleteConfirmedContact(it) }.getOrDefault(false) }
+                        runOnUiThread {
+                            deleteGate.finish()
+                            if (deleted.any { it }) ContactsChanges.pending = true
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            when {
+                                deleted.all { it } -> {
+                                    setResult(RESULT_OK)
+                                    finish()
+                                }
+                                deleted.any { it } -> {
+                                    toast(R.string.contact_delete_partial)
+                                    setResult(RESULT_OK)
+                                    finish()
+                                }
+                                else -> toast(R.string.contacts_delete_review_again)
+                            }
+                        }
+                    }
+                }
+                if (dialog == null) deletePreviewOpen = false else dialog.setOnDismissListener { deletePreviewOpen = false }
             }
         }
     }
 
     fun shareContact(contact: Contact) {
         shareContacts(arrayListOf(contact))
-    }
-
-    fun trySendSMS() {
-        val numbers = contact!!.phoneNumbers
-        if (numbers.size == 1) {
-            launchSendSMSIntent(numbers.first().value)
-        } else if (numbers.size > 1) {
-            val primaryNumber = numbers.find { it.isPrimary }
-            if (primaryNumber != null) {
-                launchSendSMSIntent(primaryNumber.value)
-            } else {
-                val items = ArrayList<RadioItem>()
-                numbers.forEachIndexed { index, phoneNumber ->
-                    items.add(RadioItem(index, phoneNumber.value, phoneNumber.value))
-                }
-
-                DpadRadioGroupDialog(this, items) {
-                    launchSendSMSIntent(it as String)
-                }
-            }
-        }
-    }
-
-    fun trySendEmail() {
-        val emails = contact!!.emails
-        if (emails.size == 1) {
-            sendEmailIntent(emails.first().value)
-        } else if (emails.size > 1) {
-            val items = ArrayList<RadioItem>()
-            emails.forEachIndexed { index, email ->
-                items.add(RadioItem(index, email.value, email.value))
-            }
-
-            DpadRadioGroupDialog(this, items) {
-                sendEmailIntent(it as String)
-            }
-        }
     }
 
     fun getEmailTypeText(type: Int, label: String): String {
@@ -243,7 +252,7 @@ abstract class ContactActivity : SimpleActivity() {
         view.layout(0, 0, bitmap.width, bitmap.height)
 
         val circlePaint = Paint().apply {
-            color = letterBackgroundColors[Math.abs(name.hashCode()) % letterBackgroundColors.size].toInt()
+            color = letterBackgroundColors[Math.floorMod(name.hashCode(), letterBackgroundColors.size)].toInt()
             isAntiAlias = true
             style = Paint.Style.FILL
         }
@@ -264,6 +273,12 @@ abstract class ContactActivity : SimpleActivity() {
         canvas.drawText(letter, xPos, yPos, textPaint)
         view.draw(canvas)
         return bitmap
+    }
+
+    protected fun getRingtoneTitle(uri: Uri?): CharSequence {
+        if (uri == null) return getString(org.fossify.commons.R.string.no_sound)
+        return runCatching { RingtoneManager.getRingtone(this, uri)?.getTitle(this) }.getOrNull()
+            ?: uri.lastPathSegment.orEmpty()
     }
 
     protected fun getDefaultRingtoneUri() = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)

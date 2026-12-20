@@ -29,6 +29,7 @@
     <string name="add_to_group">הוסף לקבוצה</string>
     <string name="create_group_under_account">צור קבוצה תחת חשבון</string>
     <string name="remove_photo">הסר תמונה</string>
+    <string name="contacts_photo_retry">לא ניתן להשתמש בתמונה הזו. יש לבחור תמונה אחרת ולנסות שוב.</string>
     <string name="change_photo">שנה תמונה</string>
     <string name="show_phone_numbers">הצג מספרי טלפון</string>
     <string name="show_contact_thumbnails">הצג תמונות ממוזערות של אנשי קשר</string>
@@ -83,4 +84,7 @@
     <string name="country">ארץ</string>
     <string name="structured_addresses">כתובות מובנות (מצב עריכה)</string>
     <string name="select_account">בחר חשבון</string>
+    <string name="contacts_list_load_timed_out">טעינת אנשי הקשר נמשכת זמן רב. אם הרשימה לא מתעדכנת, יש לפתוח את המסך מחדש.</string>
+    <string name="contacts_no_social_actions">אין פעולות הודעות זמינות לחשבון הזה.</string>
+    <string name="contacts_shortcut_unavailable">מפעיל היישומים לא הצליח להוסיף קיצור דרך לאיש הקשר.</string>
 </resources>

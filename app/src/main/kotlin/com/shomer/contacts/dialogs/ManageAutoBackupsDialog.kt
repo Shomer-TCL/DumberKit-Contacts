@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
@@ -9,6 +10,7 @@ import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.contacts.R
 import com.shomer.contacts.helpers.moveFocusOnUpDown
+import com.shomer.contacts.helpers.ExportAccounts
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.FilterContactSourcesAdapter
 import com.shomer.contacts.databinding.DialogManageAutomaticBackupsBinding
@@ -64,6 +66,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.manage_automatic_backups) { dialog ->
+                    installOwnedDpadDialog(dialog, activity)
                     binding.backupContactsFilename.moveFocusOnUpDown()
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         if (binding.backupContactSourcesList.adapter == null) {
@@ -71,11 +74,15 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                         }
                         val filename = binding.backupContactsFilename.value
                         when {
-                            filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
+                            filename.isEmpty() -> {
+                                activity.toast(org.fossify.commons.R.string.empty_name)
+                                binding.backupContactsFilename.requestFocus()
+                            }
                             filename.isAValidFilename() -> {
                                 val file = File(backupFolder, "$filename.vcf")
                                 if (file.exists() && !file.canWrite()) {
                                     activity.toast(org.fossify.commons.R.string.name_taken)
+                                    binding.backupContactsFilename.requestFocus()
                                     return@setOnClickListener
                                 }
 
@@ -85,7 +92,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                                     return@setOnClickListener
                                 }
 
-                                config.autoBackupContactSources = selectedSources.map { it.name }.toSet()
+                                config.autoBackupContactSources = selectedSources.map(ExportAccounts::key).toSet()
 
                                 ensureBackgroundThread {
                                     config.apply {
@@ -101,7 +108,10 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                                 }
                             }
 
-                            else -> activity.toast(org.fossify.commons.R.string.invalid_name)
+                            else -> {
+                                activity.toast(org.fossify.commons.R.string.invalid_name)
+                                binding.backupContactsFilename.requestFocus()
+                            }
                         }
                     }
                 }
@@ -111,10 +121,6 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
     private fun processDataIfReady(binding: DialogManageAutomaticBackupsBinding) {
         if (!isContactSourcesReady || !isContactsReady) {
             return
-        }
-
-        if (selectedContactSources.isEmpty()) {
-            selectedContactSources = contactSources.map { it.name }.toSet()
         }
 
         val contactSourcesWithCount = mutableListOf<ContactSource>()
@@ -127,7 +133,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
         contactSources.addAll(contactSourcesWithCount)
 
         activity.runOnUiThread {
-            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedContactSources.toList())
+            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedContactSources.toList(), exactOnly = true)
         }
     }
 

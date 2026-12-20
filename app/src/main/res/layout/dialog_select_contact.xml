@@ -5,7 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
-    <!-- keypad phones: Save (green check) and Cancel (red cross) on the right, right arrow from any row jumps there -->
+    <!-- keypad phones: Save and Cancel sit at layout End; the physical arrow toward them follows the layout direction -->
     <LinearLayout
         android:id="@+id/select_contact_actions"
         android:layout_width="wrap_content"

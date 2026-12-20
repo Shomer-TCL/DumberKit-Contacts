@@ -27,14 +27,13 @@ import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.signature.ObjectKey
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
-import org.fossify.commons.dialogs.ConfirmationDialog
-import com.shomer.contacts.dialogs.DpadRadioGroupDialog
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
+import com.shomer.contacts.dialogs.showAddContactsToGroupPicker
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.interfaces.ItemMoveCallback
 import org.fossify.commons.interfaces.ItemTouchHelperContract
 import org.fossify.commons.interfaces.StartReorderDragListener
-import org.fossify.commons.models.RadioItem
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.contacts.R
@@ -66,7 +65,11 @@ class ContactsAdapter(
     private val profileIconClick: ((Any) -> Unit)? = null
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
-    private val NEW_GROUP_ID = -1
+    private val contactRecycler = recyclerView
+    private val contactKeys = ContactSelectionKeys()
+    private val shortcutRequests = ContactLoadGeneration()
+
+    private fun selectionKey(contact: Contact) = contactKeys.key(contact.id, contact.isPrivate())
 
     private var config = activity.config
     private var textToHighlight = highlightText
@@ -140,9 +143,9 @@ class ContactsAdapter(
 
     override fun getIsItemSelectable(position: Int) = true
 
-    override fun getItemSelectionKey(position: Int) = contactItems.getOrNull(position)?.id
+    override fun getItemSelectionKey(position: Int) = contactItems.getOrNull(position)?.let(::selectionKey)
 
-    override fun getItemKeyPosition(key: Int) = contactItems.indexOfFirst { it.id == key }
+    override fun getItemKeyPosition(key: Int) = contactItems.indexOfFirst { selectionKey(it) == key }
 
     override fun onActionModeCreated() {
         notifyDataSetChanged()
@@ -171,6 +174,7 @@ class ContactsAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.itemView.setTag(R.id.dpad_contact_binding, Any())
         val contact = contactItems[position]
         val allowLongClick = location != LOCATION_INSERT_OR_EDIT
         holder.bindView(contact, true, allowLongClick) { itemView, layoutPosition ->
@@ -189,14 +193,15 @@ class ContactsAdapter(
 
     override fun getItemCount() = contactItems.size
 
-    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { it.id == key }
+    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { selectionKey(it) == key }
 
     fun updateItems(newItems: List<Contact>, highlightText: String = "") {
         if (newItems.hashCode() != contactItems.hashCode()) {
+            finishActMode()
+            contactKeys.clear()
             contactItems = newItems.toMutableList()
             textToHighlight = highlightText
             notifyDataSetChanged()
-            finishActMode()
         } else if (textToHighlight != highlightText) {
             textToHighlight = highlightText
             notifyDataSetChanged()
@@ -204,7 +209,11 @@ class ContactsAdapter(
     }
 
     private fun showContactActions(anchor: View, contact: Contact) {
+        val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
         val isStarred = contact.starred == 1
+        fun stillOwnsRow() = !activity.isFinishing && !activity.isDestroyed && anchor.isAttachedToWindow &&
+            anchor.getTag(R.id.dpad_contact_binding) === openedBinding && contactItems.any { it === contact }
+
         activity.dpadPopupMenu(anchor).apply {
             menu.apply {
                 if (contact.phoneNumbers.isNotEmpty()) {
@@ -216,6 +225,11 @@ class ContactsAdapter(
                 if (location == LOCATION_GROUP_CONTACTS) {
                     add(0, R.id.cab_remove, 4, R.string.remove_from_group)
                 }
+                // Keep private metadata out of this new launcher-facing entry; the legacy CAB is unchanged.
+                if (isOreoPlus() && !contact.isPrivate() &&
+                    (location == LOCATION_CONTACTS_TAB || location == LOCATION_FAVORITES_TAB)) {
+                    add(0, R.id.cab_create_shortcut, 6, org.fossify.commons.R.string.create_shortcut)
+                }
                 // in a group or the favorites only taking the contact out of it, deleting is left to the contact list
                 if (location != LOCATION_GROUP_CONTACTS && location != LOCATION_FAVORITES_TAB) {
                     add(0, R.id.cab_delete, 5, org.fossify.commons.R.string.delete)
@@ -223,13 +237,15 @@ class ContactsAdapter(
             }
 
             setOnMenuItemClickListener { item ->
+                if (!stillOwnsRow()) return@setOnMenuItemClickListener false
                 when (item.itemId) {
-                    R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact)
+                    R.id.cab_send_sms_to_contacts -> (activity as SimpleActivity).sendSmsToContact(contact, ::stillOwnsRow)
                     R.id.cab_add_to_favorites -> toggleFavorite(contact)
                     R.id.cab_edit -> activity.editContact(contact, config.mergeDuplicateContacts)
                     R.id.cab_share -> activity.shareContacts(arrayListOf(contact))
                     R.id.cab_remove -> runForContact(contact) { removeContacts() }
                     R.id.cab_delete -> confirmDeleteContact(contact)
+                    R.id.cab_create_shortcut -> createShortcut(contact, ::stillOwnsRow)
                 }
                 true
             }
@@ -238,28 +254,15 @@ class ContactsAdapter(
     }
 
     private fun toggleFavorite(contact: Contact) {
-        val contacts = arrayListOf(contact)
-        if (contact.starred == 1) {
-            ContactsHelper(activity).removeFavorites(contacts)
-            contact.starred = 0
-        } else {
-            ContactsHelper(activity).addFavorites(contacts)
-            contact.starred = 1
-        }
-        refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
+        setFavorites(listOf(contact), if (contact.starred == 1) 0 else 1)
     }
 
-    private fun confirmDeleteContact(contact: Contact) {
-        val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), "\"${contact.getNameToDisplay()}\"")
-        ConfirmationDialog(activity, question) {
-            runForContact(contact) { deleteContacts() }
-        }
-    }
+    private fun confirmDeleteContact(contact: Contact) = confirmDeleteContacts(listOf(contact))
 
     /** Reuses the multi-select actions for a single contact. They read the selection right away, so it can be cleared after. */
     private fun runForContact(contact: Contact, action: () -> Unit) {
         selectedKeys.clear()
-        selectedKeys.add(contact.id)
+        selectedKeys.add(selectionKey(contact))
         action()
         selectedKeys.clear()
     }
@@ -269,106 +272,119 @@ class ContactsAdapter(
         activity.editContact(contact, config.mergeDuplicateContacts)
     }
 
-    private fun askConfirmDelete() {
-        val itemsCnt = selectedKeys.size
-        val items = if (itemsCnt == 1) {
-            "\"${getSelectedItems().first().getNameToDisplay()}\""
-        } else {
-            resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, itemsCnt, itemsCnt)
-        }
+    private fun askConfirmDelete() = confirmDeleteContacts(getSelectedItems())
 
-        val baseString = org.fossify.commons.R.string.deletion_confirmation
-        val question = String.format(resources.getString(baseString), items)
+    private var deleteReviewPending = false
 
-        ConfirmationDialog(activity, question) {
-            deleteContacts()
-        }
-    }
-
-    private fun deleteContacts() {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
-
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contactItems.removeAll(contactsToRemove)
-
-        ContactsHelper(activity).getContacts(true) { allContacts ->
-            ensureBackgroundThread {
-                ContactsHelper(activity).deleteContacts(contactsToRemove
-                    .flatMap { contactToRemove -> allContacts.filter {
-                        (config.mergeDuplicateContacts || it.id == contactToRemove.id) && (it.getHashToCompare() == contactToRemove.getHashToCompare())
-                    } }
-                    .toMutableList() as ArrayList<Contact>)
-
-                activity.runOnUiThread {
-                    if (contactItems.isEmpty()) {
-                        refreshListener?.refreshContacts(ALL_TABS_MASK)
-                        finishActMode()
-                    } else {
-                        removeSelectedItems(positions)
-                        refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
+    private fun confirmDeleteContacts(selected: List<Contact>) {
+        val contacts = selected.distinctBy { it.id to it.isPrivate() }
+        if (contacts.isEmpty() || deleteReviewPending) return
+        val names = if (contacts.size == 1) contacts.first().getNameToDisplay()
+            else resources.getQuantityString(org.fossify.commons.R.plurals.delete_contacts, contacts.size, contacts.size)
+        val question = String.format(resources.getString(org.fossify.commons.R.string.deletion_confirmation), names)
+        deleteReviewPending = true
+        ensureBackgroundThread {
+            val verified = contacts.map { runCatching { activity.prepareContactDeletion(it) }.getOrNull() }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus() || !contactRecycler.isAttachedToWindow ||
+                    contactRecycler.adapter !== this) {
+                    deleteReviewPending = false
+                    return@runOnUiThread
+                }
+                if (verified.any { it == null }) {
+                    deleteReviewPending = false
+                    activity.toast(R.string.contacts_delete_review_again)
+                    refreshListener?.refreshContacts(ALL_TABS_MASK)
+                    return@runOnUiThread
+                }
+                val batch = ContactChangeBatch(verified.filterNotNull())
+                var writing = false
+                val dialog = showOwnedDpadConfirmation(activity, question) {
+                    if (activity.isFinishing || activity.isDestroyed || !contactRecycler.isAttachedToWindow ||
+                        contactRecycler.adapter !== this || !batch.begin()) return@showOwnedDpadConfirmation
+                    writing = true
+                    ensureBackgroundThread {
+                        val result = batch.apply { activity.deleteConfirmedContact(it) }
+                        activity.runOnUiThread {
+                            deleteReviewPending = false
+                            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                            if (result.failed > 0) activity.toast(
+                                if (result.saved == 0) R.string.contacts_delete_review_again else R.string.contacts_batch_partial
+                            )
+                            finishActMode()
+                            refreshListener?.refreshContacts(ALL_TABS_MASK)
+                        }
                     }
+                }
+                if (dialog == null) deleteReviewPending = false else dialog.setOnDismissListener {
+                    if (!writing) deleteReviewPending = false
                 }
             }
         }
     }
 
-    // used for removing contacts from groups or favorites, not deleting actual contacts
+    // Removing from a group or favorites is not a contact deletion.
     private fun removeContacts() {
-        val contactsToRemove = getSelectedItems()
-        val positions = getSelectedItemPositions()
-        contactItems.removeAll(contactsToRemove)
-
+        val records = ArrayList(getSelectedItems())
+        if (records.isEmpty()) return
         if (location == LOCATION_FAVORITES_TAB) {
-            ContactsHelper(activity).removeFavorites(contactsToRemove)
-            if (contactItems.isEmpty()) {
-                refreshListener?.refreshContacts(TAB_FAVORITES)
-                finishActMode()
-            } else {
-                removeSelectedItems(positions)
-            }
+            setFavorites(records, 0)
         } else if (location == LOCATION_GROUP_CONTACTS) {
-            removeListener?.removeFromGroup(contactsToRemove)
-            removeSelectedItems(positions)
+            removeListener?.removeFromGroup(records)
+            finishActMode()
         }
     }
 
-    private fun addToFavorites() {
-        ContactsHelper(activity).addFavorites(getSelectedItems())
-        refreshListener?.refreshContacts(TAB_FAVORITES)
-        finishActMode()
+    private fun addToFavorites() = setFavorites(getSelectedItems(), 1)
+
+    private fun setFavorites(selected: List<Contact>, starred: Int) {
+        val batch = ContactChangeBatch(selected.distinctBy { it.id to it.isPrivate() })
+        if (batch.size == 0 || !batch.begin()) return
+        ensureBackgroundThread {
+            val result = batch.apply { activity.updateContactFavorite(it, starred) }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (result.failed > 0) activity.toast(
+                    if (result.saved == 0) R.string.contact_favorite_failed else R.string.contacts_batch_partial
+                )
+                finishActMode()
+                refreshListener?.refreshContacts(TAB_CONTACTS or TAB_FAVORITES)
+            }
+        }
     }
 
     private fun addToGroup() {
-        val items = ArrayList<RadioItem>()
-        ContactsHelper(activity).getStoredGroups {
-            it.forEach {
-                items.add(RadioItem(it.id!!.toInt(), it.title))
+        val selected = getSelectedItems()
+        if (selected.isEmpty()) return
+        val keys = selectedKeys.toSet()
+        val recordsByKey = selected.associateBy(::selectionKey)
+        fun selectionStillCurrent(): Boolean {
+            if (activity.isFinishing || activity.isDestroyed || !contactRecycler.isAttachedToWindow ||
+                contactRecycler.adapter !== this || selectedKeys.toSet() != keys) return false
+            return getSelectedItems().let { current ->
+                current.size == selected.size && current.all { recordsByKey[selectionKey(it)] === it }
             }
-            items.add(RadioItem(NEW_GROUP_ID, activity.getString(R.string.create_new_group)))
-            showGroupsPicker(items)
         }
-    }
 
-    private fun showGroupsPicker(radioItems: ArrayList<RadioItem>) {
-        val selectedContacts = getSelectedItems()
-        DpadRadioGroupDialog(activity, radioItems, 0) {
-            if (it as Int == NEW_GROUP_ID) {
-                CreateNewGroupDialog(activity) {
+        var didOpen = false
+        ContactsHelper(activity).getStoredGroups { groups ->
+            val snapshot = groups.map { it.copy() }
+            activity.runOnUiThread {
+                if (didOpen || !selectionStillCurrent()) return@runOnUiThread
+                didOpen = true
+                fun addToGroup(id: Long) {
+                    if (!selectionStillCurrent()) return
                     ensureBackgroundThread {
-                        activity.addContactsToGroup(selectedContacts, it.id!!.toLong())
+                        activity.addContactsToGroup(selected, id)
                         refreshListener?.refreshContacts(TAB_GROUPS)
                     }
                     finishActMode()
                 }
-            } else {
-                ensureBackgroundThread {
-                    activity.addContactsToGroup(selectedContacts, it.toLong())
-                    refreshListener?.refreshContacts(TAB_GROUPS)
+                showAddContactsToGroupPicker(activity, snapshot, onExisting = ::addToGroup) {
+                    if (selectionStillCurrent()) {
+                        CreateNewGroupDialog(activity) { created -> created.id?.let(::addToGroup) }
+                    }
                 }
-                finishActMode()
             }
         }
     }
@@ -385,68 +401,80 @@ class ContactsAdapter(
         activity.sendEmailToContacts(getSelectedItems())
     }
 
-    @SuppressLint("NewApi")
     private fun createShortcut() {
-        val manager = activity.getSystemService(ShortcutManager::class.java)
-        if (manager.isRequestPinShortcutSupported) {
-            val contact = getSelectedItems().first()
-            val drawable = resources.getDrawable(R.drawable.shortcut_contact).mutate()
-            getShortcutImage(contact, drawable) {
-                val intent = Intent(activity, ViewContactActivity::class.java)
-                intent.action = Intent.ACTION_VIEW
-                intent.putExtra(CONTACT_ID, contact.id)
-                intent.putExtra(IS_PRIVATE, contact.isPrivate())
-                intent.flags = intent.flags or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY
+        val contact = getSelectedItems().singleOrNull() ?: return
+        createShortcut(contact) { isSameShortcutSelection(contact, getSelectedItems()) }
+    }
 
-                val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
-                    .setShortLabel(contact.getNameToDisplay())
-                    .setIcon(Icon.createWithBitmap(drawable.convertToBitmap()))
-                    .setIntent(intent)
-                    .build()
+    @SuppressLint("NewApi")
+    private fun createShortcut(contact: Contact, stillSelected: () -> Boolean) {
+        val manager = runCatching { activity.getSystemService(ShortcutManager::class.java) }.getOrNull()
+        if (manager == null || !runCatching { manager.isRequestPinShortcutSupported }.getOrDefault(false)) {
+            activity.toast(R.string.contacts_shortcut_unavailable)
+            return
+        }
+        val request = shortcutRequests.next()
+        val drawable = resources.getDrawable(R.drawable.shortcut_contact).mutate()
+        getShortcutIcon(contact, drawable) { icon ->
+            contactRecycler.post {
+                val screenActive = shortcutRequests.isCurrent(request) &&
+                    !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus() &&
+                    contactRecycler.isAttachedToWindow && contactRecycler.adapter === this
+                if (!screenActive || !stillSelected()) return@post
 
-                manager.requestPinShortcut(shortcut, null)
+                val accepted = runCatching {
+                    val intent = Intent(activity, ViewContactActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        putExtra(CONTACT_ID, contact.id)
+                        putExtra(IS_PRIVATE, contact.isPrivate())
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY
+                    }
+                    val shortcut = ShortcutInfo.Builder(activity, contact.hashCode().toString())
+                        .setShortLabel(contact.getNameToDisplay())
+                        .setIcon(icon)
+                        .setIntent(intent)
+                        .build()
+                    manager.requestPinShortcut(shortcut, null)
+                }.getOrDefault(false)
+                if (!accepted) activity.toast(R.string.contacts_shortcut_unavailable)
             }
         }
     }
 
-    private fun getShortcutImage(contact: Contact, drawable: Drawable, callback: () -> Unit) {
-        val appIconColor = baseConfig.appIconColor
-        (drawable as LayerDrawable).findDrawableByLayerId(R.id.shortcut_contact_background).applyColorFilter(appIconColor)
-        val placeholderImage = BitmapDrawable(resources, SimpleContactsHelper(activity).getContactLetterIcon(contact.getNameToDisplay()))
+    private fun getShortcutIcon(contact: Contact, drawable: Drawable, callback: (Icon) -> Unit) {
+        val layers = drawable as LayerDrawable
+        layers.findDrawableByLayerId(R.id.shortcut_contact_background).applyColorFilter(baseConfig.appIconColor)
+        val placeholder = BitmapDrawable(resources, SimpleContactsHelper(activity).getContactLetterIcon(contact.getNameToDisplay()))
+        layers.setDrawableByLayerId(R.id.shortcut_contact_image, placeholder)
+        val fallback = Icon.createWithBitmap(drawable.convertToBitmap())
         if (contact.photoUri.isEmpty() && contact.photo == null) {
-            drawable.setDrawableByLayerId(R.id.shortcut_contact_image, placeholderImage)
-            callback()
-        } else {
-            ensureBackgroundThread {
-                val options = RequestOptions()
-                    .signature(ObjectKey(contact.getSignatureKey()))
-                    .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                    .error(placeholderImage)
+            callback(fallback)
+            return
+        }
 
-                val size = activity.resources.getDimension(org.fossify.commons.R.dimen.shortcut_size).toInt()
+        ensureBackgroundThread {
+            val icon = runCatching {
+                val context = activity.applicationContext
+                val requests = Glide.with(context)
+                val size = context.resources.getDimension(org.fossify.commons.R.dimen.shortcut_size).toInt()
                 val itemToLoad: Any? = contact.photoUri.ifEmpty { contact.photo }
-
-                val builder = Glide.with(activity)
-                    .asDrawable()
+                val pending = requests.asDrawable()
                     .load(itemToLoad)
-                    .apply(options)
-                    .apply(RequestOptions.circleCropTransform())
-                    .into(size, size)
-
+                    .apply(RequestOptions().signature(ObjectKey(contact.getSignatureKey()))
+                        .diskCacheStrategy(DiskCacheStrategy.RESOURCE).circleCrop())
+                    .submit(size, size)
                 try {
-                    val bitmap = builder.get()
-                    drawable.setDrawableByLayerId(R.id.shortcut_contact_image, bitmap)
-                } catch (e: Exception) {
+                    layers.setDrawableByLayerId(R.id.shortcut_contact_image, pending.get())
+                    Icon.createWithBitmap(drawable.convertToBitmap())
+                } finally {
+                    requests.clear(pending)
                 }
-
-                activity.runOnUiThread {
-                    callback()
-                }
-            }
+            }.getOrDefault(fallback)
+            callback(icon)
         }
     }
 
-    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(it.id) } as ArrayList<Contact>
+    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(selectionKey(it)) } as ArrayList<Contact>
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
@@ -459,7 +487,7 @@ class ContactsAdapter(
         view.apply {
             setupViewBackground(activity)
             applyDpadFocusHighlight()
-            findViewById<ConstraintLayout>(org.fossify.commons.R.id.item_contact_frame)?.isSelected = selectedKeys.contains(contact.id)
+            findViewById<ConstraintLayout>(org.fossify.commons.R.id.item_contact_frame)?.isSelected = selectedKeys.contains(selectionKey(contact))
             val fullName = contact.getNameToDisplay()
             findViewById<TextView>(org.fossify.commons.R.id.item_contact_name).text = if (textToHighlight.isEmpty()) fullName else {
                 val normalizedFullName = fullName.normalizeString()

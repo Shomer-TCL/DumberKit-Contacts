@@ -44,6 +44,7 @@
 
     <!-- Photo -->
     <string name="remove_photo">Remove photo</string>
+    <string name="contacts_photo_retry">Could not use this photo. Choose another image and try again.</string>
     <string name="change_photo">Change photo</string>
 
     <!-- Settings -->
@@ -110,4 +111,19 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="vcard_import_confirm">Add contacts from this vCard to this phone? Importing the same file again can create duplicates.</string>
+    <string name="vcard_import_title">Contact import</string>
+    <string name="vcard_import_another">Import another file</string>
+    <string name="vcard_import_reading">Reading vCard…</string>
+    <string name="vcard_import_queued">Waiting to import…</string>
+    <string name="vcard_import_counts">%1$d added, %2$d failed, %3$d uncertain, %4$d already present.</string>
+    <string name="vcard_import_progress">%1$d of %2$d processed. %3$s</string>
+    <string name="vcard_import_finished">Import finished. %1$s</string>
+    <string name="vcard_import_cannot_start">Import could not continue. %1$s</string>
+    <string name="vcard_import_invalid_source">Open the vCard through a file picker or share it from another app.</string>
+    <string name="vcard_import_invalid_file">Could not read this vCard. Use a complete .vcf file up to 8 MB with at most 2,000 contacts.</string>
+    <string name="select_at_least_one_tab">Select at least one tab</string>
+    <string name="contacts_list_load_timed_out">Contacts are still taking too long to load. Reopen this screen if the list does not update.</string>
+    <string name="contacts_no_social_actions">No messaging actions are available for this account.</string>
+    <string name="contacts_shortcut_unavailable">This launcher could not add a contact shortcut.</string>
 </resources>

@@ -21,7 +21,7 @@ import com.shomer.contacts.databinding.ItemAutocompleteNameNumberBinding
 class AutoCompleteTextViewAdapter(
     val activity: SimpleActivity,
     val contacts: ArrayList<Contact>,
-    var autoComplete: Boolean = false
+    private val currentEpoch: (String) -> Long?
 ) : ArrayAdapter<Contact>(activity, 0, contacts) {
     var resultList = ArrayList<Contact>()
 
@@ -46,6 +46,7 @@ class AutoCompleteTextViewAdapter(
                 if (phoneNumber.isNullOrEmpty()) {
                     itemAutocompleteNumber.beGone()
                 } else {
+                    itemAutocompleteNumber.visibility = View.VISIBLE
                     itemAutocompleteNumber.text = phoneNumber
                 }
             }
@@ -67,42 +68,46 @@ class AutoCompleteTextViewAdapter(
         return listItem
     }
 
-    override fun getFilter() = object : Filter() {
+    /** One filter per field. Android coalesces pending constraints; stale results never touch the popup. */
+    private val fieldFilter = object : Filter() {
         override fun performFiltering(constraint: CharSequence?): FilterResults {
-            val filterResults = FilterResults()
-            if (constraint != null && autoComplete) {
-                val searchString = constraint.toString().normalizeString()
-                val results = mutableListOf<Contact>()
-                contacts.forEach {
-                    if (it.getNameToDisplay().contains(searchString, true)) {
-                        results.add(it)
-                    }
+            val query = constraint?.toString().orEmpty()
+            val matches = if (query.isBlank()) emptyList() else {
+                val normalized = query.normalizeString()
+                val prefix = ArrayList<Contact>(35)
+                val contains = ArrayList<Contact>(35)
+                for (contact in contacts) {
+                    val label = contact.getNameToDisplay().normalizeString()
+                    if (label.startsWith(normalized, true)) {
+                        prefix.add(contact)
+                        if (prefix.size == 35) break
+                    } else if (contains.size < 35 && label.contains(normalized, true)) contains.add(contact)
                 }
-
-                results.sortWith(compareBy<Contact>
-                { it.name.startsWith(searchString, true) }.thenBy
-                { it.name.contains(searchString, true) })
-                results.reverse()
-
-                filterResults.values = results
-                filterResults.count = results.size
+                prefix + contains.take(35 - prefix.size)
             }
-            return filterResults
+            return FilterResults().apply {
+                values = matches
+                count = matches.size
+            }
         }
 
         override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
-            if (results != null && results.count > 0) {
-                resultList.clear()
-                @Suppress("UNCHECKED_CAST")
-                resultList.addAll(results.values as List<Contact>)
-                notifyDataSetChanged()
-            } else {
-                notifyDataSetInvalidated()
+            val current = currentEpoch(constraint?.toString().orEmpty())
+            if (results == null) return
+            if (current == null) {
+                results.count = 0
+                return
             }
+            resultList.clear()
+            @Suppress("UNCHECKED_CAST")
+            resultList.addAll(results.values as List<Contact>)
+            if (resultList.isEmpty()) notifyDataSetInvalidated() else notifyDataSetChanged()
         }
 
         override fun convertResultToString(resultValue: Any?) = (resultValue as? Contact)?.name
     }
+
+    override fun getFilter(): Filter = fieldFilter
 
     override fun getItem(index: Int) = resultList[index]
 

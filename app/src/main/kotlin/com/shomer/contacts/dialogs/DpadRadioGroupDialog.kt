@@ -2,6 +2,8 @@ package com.shomer.contacts.dialogs
 
 import android.app.Activity
 import android.view.ViewGroup
+import android.view.View
+import android.graphics.Rect
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import androidx.appcompat.app.AlertDialog
@@ -11,6 +13,10 @@ import org.fossify.commons.extensions.onGlobalLayout
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.commons.models.RadioItem
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.dpad.installOwnedDpadDialog
+import com.shomer.contacts.dpad.ContactPress
+import com.shomer.contacts.dpad.FocusedContactPress
+import com.shomer.contacts.dpad.isOk
 
 /**
  * Same as Commons' RadioGroupDialog, but usable with keys: every option is one full-width D-pad stop with a clear
@@ -26,8 +32,8 @@ class DpadRadioGroupDialog(
     val callback: (newValue: Any) -> Unit
 ) {
     private var dialog: AlertDialog? = null
-    private var wasInit = false
     private var selectedItemId = -1
+    private var initialFocusPlaced = false
 
     init {
         val view = DialogRadioGroupBinding.inflate(activity.layoutInflater, null, false)
@@ -59,27 +65,47 @@ class DpadRadioGroupDialog(
             builder.setPositiveButton(org.fossify.commons.R.string.ok) { _, _ -> itemSelected(selectedItemId) }
         }
 
-        builder.apply {
-            activity.setupDialogStuff(view.root, this, titleId) { alertDialog ->
-                dialog = alertDialog
+        activity.setupDialogStuff(view.root, builder, titleId) { alertDialog ->
+            dialog = alertDialog
+            val confirm = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            val activation = FocusedContactPress<View>()
+            alertDialog.window?.decorView?.viewTreeObserver?.apply {
+                addOnGlobalFocusChangeListener { before, after -> if (before !== after) activation.disarm() }
+                addOnWindowFocusChangeListener { if (!it) activation.disarm() }
+            }
+            alertDialog.setOnDismissListener {
+                activation.cancel()
+                if (dialog === alertDialog) dialog = null
+            }
+            installOwnedDpadDialog(alertDialog, activity) { key, event ->
+                if (!isOk(key)) false else {
+                    val target = alertDialog.currentFocus?.takeIf {
+                        alertDialog.isShowing && it.isShown && it.isEnabled && it.hasWindowFocus() &&
+                            (it in buttons || it === confirm)
+                    }
+                    val identity = ContactPress.Identity(key, event.downTime, event.deviceId)
+                    if (activation.handle(identity, event.action, event.repeatCount, event.isCanceled, target) ==
+                        FocusedContactPress.Result.CLICK) target?.performClick()
+                    true
+                }
             }
         }
 
         view.dialogRadioHolder.onGlobalLayout {
-            val focusTarget = buttons.getOrNull(selectedItemId) ?: buttons.firstOrNull()
-            focusTarget?.requestFocusFromTouch()
-            if (selectedItemId != -1) {
-                view.dialogRadioHolder.scrollY = view.dialogRadioGroup.findViewById<RadioButton>(selectedItemId).bottom - view.dialogRadioHolder.height
-            }
+            val showing = dialog ?: return@onGlobalLayout
+            if (!showing.isShowing || !view.root.isAttachedToWindow || initialFocusPlaced) return@onGlobalLayout
+            val chosen = buttons.getOrNull(selectedItemId) ?: buttons.firstOrNull() ?: return@onGlobalLayout
+            initialFocusPlaced = true
+            chosen.requestFocusFromTouch()
+            chosen.requestRectangleOnScreen(Rect(0, 0, chosen.width, chosen.height), true)
         }
-
-        wasInit = true
     }
 
     private fun itemSelected(checkedId: Int) {
-        if (wasInit) {
-            callback(items[checkedId].value)
-            dialog?.dismiss()
-        }
+        val showing = dialog?.takeIf { it.isShowing } ?: return
+        val choice = items.getOrNull(checkedId) ?: return
+        dialog = null
+        showing.dismiss()
+        if (!activity.isFinishing && !activity.isDestroyed) callback(choice.value)
     }
 }

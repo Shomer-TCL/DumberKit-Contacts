@@ -5,12 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
-import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
 import android.provider.ContactsContract.CommonDataKinds
 import android.provider.ContactsContract.CommonDataKinds.Im
 import android.provider.ContactsContract.CommonDataKinds.Note
@@ -22,6 +21,7 @@ import android.provider.MediaStore
 import android.telephony.PhoneNumberUtils
 import android.graphics.Outline
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -30,11 +30,29 @@ import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
-import org.fossify.commons.dialogs.ConfirmationAdvancedDialog
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
+import com.shomer.contacts.helpers.ContactLoadGeneration
+import com.shomer.contacts.helpers.ContactPrefill
+import com.shomer.contacts.helpers.copyContactPhotoInput
+import com.shomer.contacts.helpers.MAX_CONTACT_PHOTO_INPUT_BYTES
+import com.shomer.contacts.helpers.isPublicContactReference
+import com.shomer.contacts.helpers.ContactWriteGate
+import com.shomer.contacts.helpers.ContactWriteResult
+import com.shomer.contacts.helpers.deletePrivateContactSnapshot
+import com.shomer.contacts.helpers.sameContactSnapshot
+import com.shomer.contacts.dpad.showOwnedDpadConfirmation
+import com.shomer.contacts.dpad.installOwnedDialogButtons
+import com.shomer.contacts.helpers.moveContact
+import com.shomer.contacts.helpers.resolveNewContactSource
 import org.fossify.commons.dialogs.SelectAlarmSoundDialog
 import org.fossify.commons.extensions.formatPhoneNumber
 import org.fossify.commons.extensions.applyColorFilter
@@ -43,7 +61,7 @@ import org.fossify.commons.extensions.beInvisible
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.checkAppSideloading
-import org.fossify.commons.extensions.getCachePhoto
+import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.getContactPublicUri
 import org.fossify.commons.extensions.getContactUriRawId
 import org.fossify.commons.extensions.getDateTimeFromDateString
@@ -117,6 +135,7 @@ import org.fossify.commons.models.contacts.Organization
 import org.fossify.commons.views.MyAutoCompleteTextView
 import com.shomer.contacts.R
 import com.shomer.contacts.dpad.isMenuKey
+import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.findDuplicatesOfContact
@@ -138,14 +157,17 @@ import com.shomer.contacts.dialogs.SelectGroupsDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.getCachePhotoUri
 import com.shomer.contacts.extensions.showContactSourcePicker
+import com.shomer.contacts.helpers.AtomicContactWrites
+import com.shomer.contacts.helpers.ContactRevision
+import com.shomer.contacts.helpers.EditorAccount
+import org.fossify.commons.databases.ContactsDatabase
+import java.util.concurrent.Callable
 import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
-import com.shomer.contacts.helpers.IS_FROM_SIMPLE_CONTACTS
-import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import java.util.LinkedList
 import java.util.Locale
 
-class EditContactActivity : ContactActivity() {
+open class EditContactActivity : ContactActivity() {
     companion object {
         private const val DPAD_MENU_ADD_FIELD = 1001
         private const val DPAD_MENU_FAVORITE = 1002
@@ -157,15 +179,21 @@ class EditContactActivity : ContactActivity() {
         private const val TAKE_PHOTO = 1
         private const val CHOOSE_PHOTO = 2
         private const val REMOVE_PHOTO = 3
-
-        private const val AUTO_COMPLETE_DELAY = 5000L
+        private val photoReader = ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue())
     }
 
     private var mLastSavePromptTS = 0L
     private var wasActivityInitialized = false
-    private var lastPhotoIntentUri: Uri? = null
-    private var isSaving = false
-    private var isThirdPartyIntent = false
+    private data class PhotoRequest(val kind: Int, val owner: Contact, val ticket: Long,
+        val output: File? = null, val input: File? = null)
+    private var pendingPhoto: PhotoRequest? = null
+    private var photoTicket = 0L
+    private val saveGate = ContactWriteGate()
+    private var sourceRevision = 0
+    private var originalGroupIds = emptySet<Long?>()
+    private var baselineContact: Contact? = null
+    protected open val externalContactEntry = false
+    private val loadGeneration = ContactLoadGeneration()
     private var highlightLastPhoneNumber = false
     private var highlightLastEmail = false
     private var numberViewToColor: EditText? = null
@@ -195,9 +223,11 @@ class EditContactActivity : ContactActivity() {
         setupDpadRows()
 
         val action = intent.action
-        isThirdPartyIntent = action == Intent.ACTION_EDIT || action == Intent.ACTION_INSERT || action == ADD_NEW_CONTACT_NUMBER
-        val isFromSimpleContacts = intent.getBooleanExtra(IS_FROM_SIMPLE_CONTACTS, false)
-        if (isThirdPartyIntent && !isFromSimpleContacts) {
+        if (externalContactEntry && action != Intent.ACTION_EDIT && action != Intent.ACTION_INSERT) {
+            showUnavailableContact()
+            return
+        }
+        if (externalContactEntry && action == Intent.ACTION_EDIT) {
             handlePermission(PERMISSION_READ_CONTACTS) {
                 if (it) {
                     handlePermission(PERMISSION_WRITE_CONTACTS) {
@@ -222,63 +252,133 @@ class EditContactActivity : ContactActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
-        if (resultCode == RESULT_OK) {
-            when (requestCode) {
-                INTENT_TAKE_PHOTO, INTENT_CHOOSE_PHOTO -> startCropPhotoIntent(lastPhotoIntentUri, resultData?.data)
-                INTENT_CROP_PHOTO -> updateContactPhoto(lastPhotoIntentUri.toString(), binding.contactPhoto, binding.contactPhotoBottomShadow)
+        if (requestCode !in INTENT_TAKE_PHOTO..INTENT_CROP_PHOTO) return
+        val request = pendingPhoto
+        if (request?.kind != requestCode) {
+            if (request == null && resultCode == RESULT_OK) toast(R.string.contacts_photo_retry)
+            return
+        }
+        pendingPhoto = null
+        if (resultCode != RESULT_OK || !photoRequestCurrent(request)) {
+            request.output?.delete()
+            request.input?.delete()
+            return
+        }
+        if (requestCode == INTENT_CROP_PHOTO) {
+            request.input?.delete()
+            val output = request.output
+            if (output == null) {
+                toast(R.string.contacts_photo_retry)
+                return
+            }
+            readPhoto(request, onDiscard = { output.delete() }, read = {
+                if (isPhotoFile(output, verifyCrop = true)) output else null
+            }) applyPhoto@{ verified ->
+                if (verified == null) {
+                    output.delete()
+                    toast(R.string.contacts_photo_retry)
+                    return@applyPhoto
+                }
+                updateContactPhoto(getCachePhotoUri(verified).toString(), binding.contactPhoto, binding.contactPhotoBottomShadow)
+            }
+        } else {
+            prepareCrop(request, resultData?.data)
+        }
+    }
+
+    private val originalFieldOrigins = java.util.WeakHashMap<View, Int>()
+    private var originalRevision: ContactRevision? = null
+    private var editorAccount: EditorAccount = EditorAccount.PRIVATE
+    private fun rawRevision(id: Int) = AtomicContactWrites(this).revision(id)
+
+    private fun sourceStillCurrent(original: Contact, expected: ContactRevision?): Boolean {
+        if (original.id == 0) return true
+        if (!original.isPrivate()) return expected != null && rawRevision(original.id) == expected
+        val current = ContactsHelper(this).getContactWithId(original.id, true) ?: return false
+        return sameContactSnapshot(original, current)
+    }
+
+    private fun initContact() {
+        if (isFinishing || isDestroyed || saveGate.active || deleteGate.active) return
+        val request = loadGeneration.next()
+        val requestIntent = intent
+        val action = requestIntent.action
+        val explicitId = if (externalContactEntry) 0 else requestIntent.getIntExtra(CONTACT_ID, 0)
+        val data = requestIntent.data
+        val needsExistingContact = explicitId != 0 || action == Intent.ACTION_EDIT ||
+            (action == ADD_NEW_CONTACT_NUMBER && data != null)
+        if (!needsExistingContact) {
+            originalRevision = null
+            contact = null
+            gotContact()
+            return
+        }
+
+        ensureBackgroundThread {
+            val loaded = runCatching {
+                val privateId = !externalContactEntry && requestIntent.getBooleanExtra(IS_PRIVATE, false)
+                val id = if (explicitId != 0) {
+                    explicitId
+                } else {
+                    resolveEditContactId(data, privateId)
+                }
+                if (id <= 0) return@runCatching null
+                val revision = if (privateId) null else rawRevision(id) ?: return@runCatching null
+                val record = ContactsHelper(this).getContactWithId(id, privateId) ?: return@runCatching null
+                if (!privateId && rawRevision(id) != revision) return@runCatching null
+                record to revision
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !loadGeneration.isCurrent(request) || saveGate.active || deleteGate.active) return@runOnUiThread
+                if (loaded == null) {
+                    showUnavailableContact()
+                } else {
+                    contact = loaded.first
+                    originalRevision = loaded.second
+                    gotContact()
+                }
             }
         }
     }
 
-    private fun initContact() {
-        var contactId = intent.getIntExtra(CONTACT_ID, 0)
-        val action = intent.action
-        if (contactId == 0 && (action == Intent.ACTION_EDIT || action == ADD_NEW_CONTACT_NUMBER)) {
-            val data = intent.data
-            if (data != null && data.path != null) {
-                val rawId = if (data.path!!.contains("lookup")) {
-                    if (data.pathSegments.last().startsWith("local_")) {
-                        data.path!!.substringAfter("local_").toInt()
-                    } else {
-                        getLookupUriRawId(data)
-                    }
-                } else {
-                    getContactUriRawId(data)
-                }
-
-                if (rawId != -1) {
-                    contactId = rawId
-                }
-            }
+    private fun resolveEditContactId(data: Uri?, isPrivate: Boolean): Int {
+        if (data == null) return 0
+        val segments = data.pathSegments
+        if (isPrivate) {
+            return segments.lastOrNull()?.takeIf { it.startsWith("local_") }?.removePrefix("local_")?.toIntOrNull() ?: 0
         }
-
-        if (contactId != 0) {
-            ensureBackgroundThread {
-                contact = ContactsHelper(this).getContactWithId(contactId, intent.getBooleanExtra(IS_PRIVATE, false))
-                if (contact == null) {
-                    toast(org.fossify.commons.R.string.unknown_error_occurred)
-                    hideKeyboard()
-                    finish()
-                } else {
-                    runOnUiThread {
-                        gotContact()
-                    }
-                }
-            }
-        } else {
-            gotContact()
+        if (!isPublicContactReference(data.scheme, data.authority, segments)) return 0
+        return when {
+            segments.first() == "raw_contacts" -> segments.last().toIntOrNull() ?: 0
+            segments.getOrNull(1) == "lookup" -> getLookupUriRawId(data)
+            else -> getContactUriRawId(data)
         }
+    }
+
+    private fun showUnavailableContact() {
+        toast(R.string.contact_unavailable)
+        hideKeyboard()
+        finish()
     }
 
     private fun gotContact() {
         binding.contactScrollview.beVisible()
-        if (contact == null) {
-            setupNewContact()
-        } else {
+        val existing = contact != null
+        if (!existing) setupNewContact()
+        val loaded = contact ?: return
+        originalFieldOrigins.clear()
+        baselineContact = loaded.copy(
+            phoneNumbers = ArrayList(loaded.phoneNumbers),
+            emails = ArrayList(loaded.emails),
+            groups = ArrayList(loaded.groups)
+        )
+        if (existing) {
+            listOf(binding.contactNumbersHolder, binding.contactEmailsHolder, binding.contactAddressesHolder,
+                binding.contactImsHolder, binding.contactEventsHolder, binding.contactWebsitesHolder).forEach { it.removeAllViews() }
             setupEditContact()
-            originalRingtone = contact?.ringtone
+            originalRingtone = loaded.ringtone
         }
-
+        originalGroupIds = loaded.groups.map { it.id }.toSet()
         val action = intent.action
         if (((contact!!.id == 0 && action == Intent.ACTION_INSERT) || action == ADD_NEW_CONTACT_NUMBER) && intent.extras != null) {
             val phoneNumber = getPhoneNumberFromIntent(intent)
@@ -289,21 +389,18 @@ class EditContactActivity : ContactActivity() {
                 }
             }
 
-            val email = intent.getStringExtra(KEY_EMAIL)
+            val email = getEmailFromIntent(intent)
             if (email != null) {
                 val newEmail = Email(email, DEFAULT_EMAIL_TYPE, "")
                 contact!!.emails.add(newEmail)
                 highlightLastEmail = true
             }
 
-            val firstName = intent.extras!!.get(KEY_NAME)
-            if (firstName != null) {
-                contact!!.firstName = firstName.toString()
-            }
+            ContactPrefill.field(intent, KEY_NAME)?.let { contact!!.firstName = it }
 
-            val data = intent.extras!!.getParcelableArrayList<ContentValues>("data")
+            val data = runCatching { intent.extras?.getParcelableArrayList<ContentValues>("data") }.getOrNull()
             if (data != null) {
-                parseIntentData(data)
+                runCatching { parseIntentData(data) }
             }
             setupEditContact()
         }
@@ -579,10 +676,28 @@ class EditContactActivity : ContactActivity() {
         return null
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (saveGate.active || deleteGate.active) return true
+        return super.dispatchTouchEvent(event)
+    }
+
+    private val menuKeyPress = ReleaseKeyPress()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            menuKeyPress.cancel()
+            cancelNameAutocomplete()
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in listOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_SOFT_RIGHT)) {
+            cancelNameAutocomplete()
+        }
+        if ((saveGate.active || deleteGate.active) && !event.isSystem) return true
         if (isMenuKey(event.keyCode)) {
             // open on key up, otherwise the popup gets the key up and stops reacting to keys
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && contact != null) {
+            if (menuKeyPress.handle(event, contact != null)) {
                 showDpadMenu()
             }
             return true
@@ -641,6 +756,7 @@ class EditContactActivity : ContactActivity() {
 
     override fun onPause() {
         super.onPause()
+        cancelNameAutocomplete()
         // the contact list reloads after editing, also for contacts the system doesn't notify about
         ContactsChanges.pending = true
     }
@@ -653,22 +769,21 @@ class EditContactActivity : ContactActivity() {
     }
 
     private fun maybeShowUnsavedChangesDialog(discard: () -> Unit) {
-        if (System.currentTimeMillis() - mLastSavePromptTS > SAVE_DISCARD_PROMPT_INTERVAL && hasContactChanged()) {
+        if (saveGate.active || deleteGate.active) return
+        if (hasContactChanged()) {
+            if (System.currentTimeMillis() - mLastSavePromptTS <= SAVE_DISCARD_PROMPT_INTERVAL) return
             mLastSavePromptTS = System.currentTimeMillis()
-            ConfirmationAdvancedDialog(
-                activity = this,
-                message = "",
-                messageId = org.fossify.commons.R.string.save_before_closing,
-                // a yes/no question; "No" (discard) comes first, so it has the default focus
-                positive = org.fossify.commons.R.string.yes,
-                negative = org.fossify.commons.R.string.no
-            ) {
-                if (it) {
-                    saveContact()
-                } else {
-                    discard()
+            val prompt = getAlertDialogBuilder()
+                .setMessage(org.fossify.commons.R.string.save_before_closing)
+                .setNegativeButton(org.fossify.commons.R.string.cancel, null)
+                .setNeutralButton(R.string.contacts_discard_edits) { _, _ -> discard() }
+                .setPositiveButton(org.fossify.commons.R.string.save) { dialog, _ ->
+                    dialog.dismiss()
+                    binding.root.post { if (!isFinishing && !isDestroyed) saveContact() }
                 }
-            }
+                .show()
+            installOwnedDialogButtons(prompt, this, androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
+
         } else {
             discard()
         }
@@ -692,13 +807,20 @@ class EditContactActivity : ContactActivity() {
             }
 
             findItem(R.id.delete).setOnMenuItemClickListener {
-                deleteContact()
+                contact?.let { target ->
+                    if (!saveGate.active) {
+                        val expected = baselineContact?.copy(source = originalContactSource) ?: return@setOnMenuItemClickListener true
+                        confirmContactDeletion(listOf(expected), originalRevision, fromEditor = true) {
+                            !saveGate.active && contact === target
+                        }
+                    }
+                }
                 true
             }
 
             findItem(R.id.manage_visible_fields).setOnMenuItemClickListener {
                 ManageVisibleFieldsDialog(this@EditContactActivity) {
-                    initContact()
+                    if (contact != null && !saveGate.active && !deleteGate.active) setupFieldVisibility()
                 }
                 true
             }
@@ -712,7 +834,15 @@ class EditContactActivity : ContactActivity() {
         }
     }
 
-    private fun hasContactChanged() = contact != null && contact != fillContactValues() || originalRingtone != contact?.ringtone
+    private fun hasContactChanged(): Boolean {
+        val current = contact ?: return false
+        val draft = fillContactValues()
+        val baseline = baselineContact ?: return false
+        return (originalRevision?.let { it.account != editorAccount } == true) ||
+            baseline.copy(source = originalContactSource) != draft ||
+            originalContactSource != draft.source || originalRingtone != draft.ringtone ||
+            originalGroupIds != current.groups.map { it.id }.toSet()
+    }
 
     private fun openWith() {
         Intent().apply {
@@ -722,35 +852,105 @@ class EditContactActivity : ContactActivity() {
         }
     }
 
-    private fun startCropPhotoIntent(primaryUri: Uri?, backupUri: Uri?) {
-        if (primaryUri == null) {
-            toast(org.fossify.commons.R.string.unknown_error_occurred)
+    private fun photoRequestCurrent(request: PhotoRequest): Boolean =
+        request.ticket == photoTicket && contact === request.owner && !isDestroyed && !isFinishing &&
+            !saveGate.active && !deleteGate.active
+
+    private fun newPhotoCache(): File {
+        val dir = File(cacheDir, "my_cache")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Photo cache unavailable")
+        return File.createTempFile("contacts-photo-", ".jpg", dir)
+    }
+
+    override fun onDestroy() {
+        photoTicket++
+        pendingPhoto?.let { request ->
+            request.input?.delete()
+            request.output?.delete()
+        }
+        pendingPhoto = null
+        super.onDestroy()
+    }
+
+    private fun isPhotoFile(file: File, verifyCrop: Boolean = false): Boolean {
+        if (file.length() !in 1L..MAX_CONTACT_PHOTO_INPUT_BYTES) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        if (!verifyCrop) return true
+        // The requested crop is 512x512. Accept reasonable vendor variance without decoding an ignored-size result.
+        val extent = maxOf(bounds.outWidth, bounds.outHeight)
+        if (extent > 2048) return false
+        val sample = when {
+            extent > 1024 -> 4
+            extent > 512 -> 2
+            else -> 1
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return false
+        decoded.recycle()
+        return true
+    }
+
+    private fun readPhoto(request: PhotoRequest, onDiscard: () -> Unit = {}, read: () -> File?,
+        complete: (File?) -> Unit) {
+        try {
+            photoReader.execute {
+                val ready = runCatching(read).getOrNull()
+                runOnUiThread {
+                    if (photoRequestCurrent(request)) {
+                        complete(ready)
+                    } else {
+                        ready?.delete()
+                        onDiscard()
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            onDiscard()
+            if (photoRequestCurrent(request)) toast(R.string.contacts_photo_retry)
+        }
+    }
+
+    private fun prepareCrop(request: PhotoRequest, reportedUri: Uri?) {
+        val cameraOutput = request.output
+        val source = reportedUri?.takeIf { it.scheme == "content" }
+        if (cameraOutput == null && source == null) {
+            toast(R.string.contacts_photo_retry)
             return
         }
-
-        var imageUri = primaryUri
-        var bitmap = MediaStore.Images.Media.getBitmap(contentResolver, primaryUri)
-        if (bitmap == null) {
-            imageUri = backupUri
+        readPhoto(request, onDiscard = { cameraOutput?.delete() }, read = {
+            if (cameraOutput != null && isPhotoFile(cameraOutput)) return@readPhoto cameraOutput
+            cameraOutput?.delete()
+            // A picker grants this app read access. Hand the crop app only our own staged copy.
+            val uri = source ?: return@readPhoto null
+            val staged = newPhotoCache()
+            var retained = false
             try {
-                bitmap = MediaStore.Images.Media.getBitmap(contentResolver, backupUri) ?: return
-            } catch (e: Exception) {
-                showErrorToast(e)
-                return
+                val input = contentResolver.openInputStream(uri) ?: throw IOException("Cannot read contact photo")
+                input.use { raw -> staged.outputStream().use { copyContactPhotoInput(raw, it) } }
+                retained = isPhotoFile(staged)
+                staged.takeIf { retained }
+            } finally {
+                if (!retained) staged.delete()
             }
-
-            // we might have received an URI which we have no permission to send further, so just copy the received image in a new uri (for example from Google Photos)
-            val newFile = getCachePhoto()
-            val fos = newFile.outputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 100, fos)
-            imageUri = getCachePhotoUri(newFile)
+        }) { photo ->
+            if (photo == null) toast(R.string.contacts_photo_retry) else startCropPhotoIntent(request, photo)
         }
+    }
 
+    private fun startCropPhotoIntent(request: PhotoRequest, input: File) {
         hideKeyboard()
-        lastPhotoIntentUri = getCachePhotoUri()
+        val output = runCatching(::newPhotoCache).getOrElse {
+            input.delete()
+            toast(R.string.contacts_photo_retry)
+            return
+        }
+        val outputUri = getCachePhotoUri(output)
+        pendingPhoto = request.copy(kind = INTENT_CROP_PHOTO, output = output, input = input)
         Intent("com.android.camera.action.CROP").apply {
-            setDataAndType(imageUri, "image/*")
-            putExtra(MediaStore.EXTRA_OUTPUT, lastPhotoIntentUri)
+            setDataAndType(getCachePhotoUri(input), "image/*")
+            putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
             putExtra("outputX", 512)
             putExtra("outputY", 512)
             putExtra("aspectX", 1)
@@ -758,16 +958,9 @@ class EditContactActivity : ContactActivity() {
             putExtra("crop", "true")
             putExtra("scale", "true")
             putExtra("scaleUpIfNeeded", "true")
-            clipData = ClipData("Attachment", arrayOf("text/primaryUri-list"), ClipData.Item(lastPhotoIntentUri))
+            clipData = ClipData.newRawUri("Contact photo output", outputUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-
-            try {
-                startActivityForResult(this, INTENT_CROP_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+            launchPhotoIntent(this, INTENT_CROP_PHOTO)
         }
     }
 
@@ -775,6 +968,8 @@ class EditContactActivity : ContactActivity() {
         val showFields = config.showContactFields
         if (showFields and (SHOW_PREFIX_FIELD or SHOW_FIRST_NAME_FIELD or SHOW_MIDDLE_NAME_FIELD or SHOW_SURNAME_FIELD or SHOW_SUFFIX_FIELD) == 0) {
             binding.contactNameImage.beInvisible()
+        } else {
+            binding.contactNameImage.beVisible()
         }
 
         binding.contactPrefix.beVisibleIf(showFields and SHOW_PREFIX_FIELD != 0)
@@ -862,6 +1057,20 @@ class EditContactActivity : ContactActivity() {
         }
     }
 
+    private fun trackFieldOrigin(field: View, index: Int) {
+        val source = baselineContact ?: return
+        val count = when (field.parent) {
+            binding.contactNumbersHolder -> source.phoneNumbers.size
+            binding.contactEmailsHolder -> source.emails.size
+            binding.contactAddressesHolder -> source.addresses.size
+            binding.contactImsHolder -> source.IMs.size
+            binding.contactEventsHolder -> source.events.size
+            binding.contactWebsitesHolder -> source.websites.size
+            else -> 0
+        }
+        if (index < count) originalFieldOrigins[field] = index else originalFieldOrigins.remove(field)
+    }
+
     private fun setupPhoneNumbers() {
         val phoneNumbers = contact!!.phoneNumbers
 
@@ -875,6 +1084,7 @@ class EditContactActivity : ContactActivity() {
                 ItemEditPhoneNumberBinding.bind(numberHolderView)
             }
 
+            trackFieldOrigin(numberHolder.root, index)
             numberHolder.apply {
                 // shown formatted for the phone's country like in the contact detail; an unchanged number
                 // is saved back in its original form, see getFilledPhoneNumbers()
@@ -952,6 +1162,7 @@ class EditContactActivity : ContactActivity() {
                 ItemEditEmailBinding.bind(emailHolderView)
             }
 
+            trackFieldOrigin(emailHolder.root, index)
             emailHolder.apply {
                 contactEmail.setText(email.value)
                 setupEmailTypePicker(contactEmailType, email.type, email.label)
@@ -980,6 +1191,7 @@ class EditContactActivity : ContactActivity() {
                     ItemEditStructuredAddressBinding.bind(addressHolderView)
                 }
 
+                trackFieldOrigin(structuredAddressHolder.root, index)
                 structuredAddressHolder.apply {
                     contactStreet.setText(address.street)
                     contactNeighborhood.setText(address.neighborhood)
@@ -999,6 +1211,7 @@ class EditContactActivity : ContactActivity() {
                     ItemEditAddressBinding.bind(addressHolderView)
                 }
 
+                trackFieldOrigin(addressHolder.root, index)
                 addressHolder.apply {
                     contactAddress.setText(address.value)
                     setupAddressTypePicker(contactAddressType, address.type, address.label)
@@ -1018,6 +1231,7 @@ class EditContactActivity : ContactActivity() {
                 ItemEditImBinding.bind(imHolderView)
             }
 
+            trackFieldOrigin(imHolder.root, index)
             imHolder.apply {
                 contactIm.setText(IM.value)
                 setupIMTypePicker(contactImType, IM.type, IM.label)
@@ -1053,7 +1267,7 @@ class EditContactActivity : ContactActivity() {
             if (ringtone == SILENT) {
                 binding.contactRingtone.text = getString(org.fossify.commons.R.string.no_sound)
             } else {
-                systemRingtoneSelected(Uri.parse(ringtone))
+                binding.contactRingtone.text = getRingtoneTitle(Uri.parse(ringtone))
             }
         } else {
             val default = getDefaultAlarmSound(RingtoneManager.TYPE_RINGTONE)
@@ -1077,6 +1291,7 @@ class EditContactActivity : ContactActivity() {
                 ItemEditWebsiteBinding.bind(websitesHolderView)
             }
 
+            trackFieldOrigin(websitesHolder.root, index)
             websitesHolder.contactWebsite.setText(website)
         }
     }
@@ -1092,6 +1307,7 @@ class EditContactActivity : ContactActivity() {
                 ItemEventBinding.bind(eventHolderView)
             }
 
+            trackFieldOrigin(eventHolder.root, index)
             eventHolder.apply {
                 val contactEvent = contactEvent.apply {
                     event.value.getDateTimeFromDateString(true, this)
@@ -1168,29 +1384,26 @@ class EditContactActivity : ContactActivity() {
 
     private fun setupContactSource() {
         originalContactSource = contact!!.source
-        getPublicContactSource(contact!!.source) {
-            binding.contactSource.text = if (it == "") getString(R.string.phone_storage) else it
+        editorAccount = if (contact!!.isPrivate()) EditorAccount.PRIVATE else originalRevision?.account ?: editorAccount
+        updateSourceLabel(originalContactSource)
+    }
+
+    private fun updateSourceLabel(source: String) {
+        getPublicContactSource(source) { label ->
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing && contact?.source == source) {
+                    binding.contactSource.text = label.ifEmpty { getString(R.string.phone_storage) }
+                }
+            }
         }
     }
 
     private fun setupNewContact() {
-        originalContactSource = if (hasContactPermissions()) config.lastUsedContactSource else SMT_PRIVATE
-        contact = getEmptyContact()
-        getPublicContactSource(contact!!.source) {
-            binding.contactSource.text = if (it == "") getString(R.string.phone_storage) else it
-        }
-
-        // if the last used contact source is not available anymore, use the first available one. Could happen at ejecting SIM card
-        ContactsHelper(this).getSaveableContactSources { sources ->
-            val sourceNames = sources.map { it.name }
-            if (!sourceNames.contains(originalContactSource)) {
-                originalContactSource = sourceNames.first()
-                contact?.source = originalContactSource
-                getPublicContactSource(contact!!.source) {
-                    binding.contactSource.text = if (it == "") getString(R.string.phone_storage) else it
-                }
-            }
-        }
+        editorAccount = if (!hasContactPermissions() || config.lastUsedContactSource == SMT_PRIVATE) EditorAccount.PRIVATE
+            else runCatching { EditorAccount.local(this) }.getOrDefault(EditorAccount.PRIVATE)
+        originalContactSource = editorAccount.source
+        contact = getEmptyContact().copy(source = originalContactSource)
+        updateSourceLabel(originalContactSource)
     }
 
     private fun setupTypePickers() {
@@ -1318,7 +1531,7 @@ class EditContactActivity : ContactActivity() {
     }
 
     private fun removeGroup(id: Long) {
-        contact!!.groups = contact!!.groups.filter { it.id != id } as ArrayList<Group>
+        contact!!.groups = contact!!.groups.filterTo(arrayListOf()) { it.id != id }
         setupGroups()
     }
 
@@ -1434,16 +1647,23 @@ class EditContactActivity : ContactActivity() {
     }
 
     private fun showSelectContactSourceDialog() {
-        showContactSourcePicker(contact!!.source) {
-            contact!!.source = if (it == getString(R.string.phone_storage_hidden)) SMT_PRIVATE else it
-            getPublicContactSource(it) {
-                binding.contactSource.text = if (it == "") getString(R.string.phone_storage) else it
+        val target = contact ?: return
+        if (saveGate.active || deleteGate.active) return
+        val requestRevision = ++sourceRevision
+        showContactSourcePicker(editorAccount) { selected, label ->
+            runOnUiThread {
+                if (isDestroyed || isFinishing || saveGate.active || deleteGate.active || contact !== target || sourceRevision != requestRevision) return@runOnUiThread
+                editorAccount = selected
+                target.source = selected.source
+                binding.contactSource.text = label.ifEmpty { getString(R.string.phone_storage) }
             }
         }
     }
 
-    private fun saveContact() {
-        if (isSaving || contact == null) {
+    private var movePreviewOpen = false
+
+    private fun saveContact(confirmedCopyOnly: Boolean? = null) {
+        if (saveGate.active || deleteGate.active || movePreviewOpen || contact == null) {
             return
         }
 
@@ -1466,35 +1686,133 @@ class EditContactActivity : ContactActivity() {
             }
         }
 
-        val contactValues = fillContactValues()
-
-        val oldPhotoUri = contact!!.photoUri
-        val oldPrimary = contact!!.phoneNumbers.find { it.isPrimary }
-        val newPrimary = contactValues.phoneNumbers.find { it.isPrimary }
-        val primaryState = Pair(oldPrimary, newPrimary)
-
-        contact = contactValues
-
-        ensureBackgroundThread {
-            config.lastUsedContactSource = contact!!.source
-            when {
-                contact!!.id == 0 -> insertNewContact(false)
-                originalContactSource != contact!!.source -> insertNewContact(true)
-                else -> {
-                    val photoUpdateStatus = getPhotoUpdateStatus(oldPhotoUri, contact!!.photoUri)
-                    updateContact(photoUpdateStatus, primaryState)
+        val original = baselineContact?.copy(source = originalContactSource) ?: return
+        val origins = mutableMapOf<String, List<Int?>>()
+        val draft = fillContactValues(origins)
+        val destination = editorAccount
+        val from = if (original.isPrivate()) EditorAccount.PRIVATE else originalRevision?.account
+        val moving = original.id != 0 && from != destination
+        if ((!draft.isPrivate() || (moving && !original.isPrivate())) && !hasContactPermissions()) {
+            toast(R.string.contact_write_permission_required)
+            return
+        }
+        if (moving && confirmedCopyOnly == null) {
+            if (!saveGate.begin()) return
+            val expected = originalRevision
+            val target = contact
+            ensureBackgroundThread {
+                val preview = runCatching {
+                    if (!sourceStillCurrent(original, expected)) return@runCatching null
+                    if (original.isPrivate()) original.photo != null || original.photoUri.isNotBlank()
+                    else expected?.let { AtomicContactWrites(this).hasUnrepresentedMoveData(original, it) } ?: true
+                }.getOrNull()
+                runOnUiThread {
+                    saveGate.finish()
+                    if (isDestroyed || isFinishing || !hasWindowFocus() || contact !== target || editorAccount != destination) return@runOnUiThread
+                    if (preview == null) {
+                        toast(R.string.contacts_changed_during_edit)
+                        return@runOnUiThread
+                    }
+                    val message = when {
+                        preview -> R.string.contacts_confirm_copy_only
+                        draft.groups.isNotEmpty() -> R.string.contact_move_without_groups
+                        else -> R.string.contacts_confirm_account_move
+                    }
+                    movePreviewOpen = true
+                    val dialog = showOwnedDpadConfirmation(this, getString(message)) {
+                        movePreviewOpen = false
+                        if (contact === target && editorAccount == destination) saveContact(confirmedCopyOnly = preview)
+                    }
+                    if (dialog == null) movePreviewOpen = false else dialog.setOnDismissListener { movePreviewOpen = false }
                 }
             }
+            return
+        }
+        if (!saveGate.begin()) return
+        ++sourceRevision
+        hideKeyboard()
+
+        val expected = originalRevision
+        if (original.id == 0) toast(R.string.inserting)
+        ensureBackgroundThread {
+            val provider = AtomicContactWrites(this)
+            val result = runCatching {
+                val helper = ContactsHelper(this)
+                fun insert(target: Contact): Boolean =
+                    if (destination.privateStore) helper.insertContact(target) else provider.insert(target, destination)
+                fun privateWrite(action: () -> Boolean): Boolean {
+                    val db = ContactsDatabase.getInstance(applicationContext) ?: return false
+                    return db.runInTransaction(Callable {
+                        if (!sourceStillCurrent(original, null)) false
+                        else {
+                            check(action()) { "Private contact write did not complete" }
+                            true
+                        }
+                    })
+                }
+                val photoChanged = original.photoUri != draft.photoUri ||
+                    (original.isPrivate() && (original.photo == null) != (draft.photo == null))
+                when {
+                    moving -> moveContact(
+                        insert = {
+                            if (!sourceStillCurrent(original, expected)) false
+                            else insert(draft.copy(id = 0, contactId = 0, groups = arrayListOf()))
+                        },
+                        removeOriginal = {
+                            if (confirmedCopyOnly == true) false
+                            else if (original.isPrivate()) {
+                                if (original.photo != null || original.photoUri.isNotBlank()) false
+                                else deletePrivateContactSnapshot(original)
+                            } else expected?.let {
+                                !provider.hasUnrepresentedMoveData(original, it) && provider.delete(it)
+                            } == true
+                        }
+                    )
+                    original.id == 0 -> if (insert(draft)) ContactWriteResult.SAVED else ContactWriteResult.FAILED
+                    original.isPrivate() -> if (privateWrite {
+                        helper.updateContact(draft, getPhotoUpdateStatus(original.photoUri, draft.photoUri))
+                    }) ContactWriteResult.SAVED else ContactWriteResult.FAILED
+                    expected != null && provider.update(original, draft, expected, photoChanged, origins) -> ContactWriteResult.SAVED
+                    else -> ContactWriteResult.FAILED
+                }
+            }.getOrElse {
+                if (original.id != 0 && !runCatching { sourceStillCurrent(original, expected) }.getOrDefault(false))
+                    ContactWriteResult.STALE else ContactWriteResult.FAILED
+            }
+            completeSave(result, draft.source)
         }
     }
 
-    private fun fillContactValues(): Contact {
-        val filledPhoneNumbers = getFilledPhoneNumbers()
-        val filledEmails = getFilledEmails()
-        val filledAddresses = getFilledAddresses()
-        val filledIMs = getFilledIMs()
-        val filledEvents = getFilledEvents()
-        val filledWebsites = getFilledWebsites()
+    private fun completeSave(result: ContactWriteResult, source: String) {
+        runOnUiThread {
+            saveGate.finish()
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (result == ContactWriteResult.FAILED || result == ContactWriteResult.STALE) {
+                toast(if (result == ContactWriteResult.STALE) R.string.contacts_changed_during_edit else R.string.contact_save_failed)
+                return@runOnUiThread
+            }
+            config.lastUsedContactSource = source
+            ContactsChanges.pending = true
+            if (result == ContactWriteResult.COPY_SAVED) toast(R.string.contact_move_copy_only)
+            setResult(Activity.RESULT_OK)
+            hideKeyboard()
+            finish()
+        }
+    }
+
+    private fun fillContactValues(origins: MutableMap<String, List<Int?>>? = null): Contact {
+        fun <T> tracked(mime: String, collect: ((View) -> Unit) -> T): T {
+            val list = arrayListOf<Int?>()
+            val result = collect { list += originalFieldOrigins[it] }
+            origins?.put(mime, list)
+            return result
+        }
+        val filledPhoneNumbers = tracked(Phone.CONTENT_ITEM_TYPE, ::getFilledPhoneNumbers)
+        val filledEmails = tracked(CommonDataKinds.Email.CONTENT_ITEM_TYPE, ::getFilledEmails)
+        val filledAddresses = tracked(StructuredPostal.CONTENT_ITEM_TYPE, ::getFilledAddresses)
+        val filledIMs = tracked(Im.CONTENT_ITEM_TYPE, ::getFilledIMs)
+        val filledEvents = tracked(CommonDataKinds.Event.CONTENT_ITEM_TYPE, ::getFilledEvents)
+        val filledWebsites = tracked(Website.CONTENT_ITEM_TYPE, ::getFilledWebsites)
 
         val newContact = contact!!.copy(
             prefix = binding.contactPrefix.value,
@@ -1520,7 +1838,7 @@ class EditContactActivity : ContactActivity() {
         return newContact
     }
 
-    private fun getFilledPhoneNumbers(): ArrayList<PhoneNumber> {
+    private fun getFilledPhoneNumbers(record: (View) -> Unit = {}): ArrayList<PhoneNumber> {
         val phoneNumbers = ArrayList<PhoneNumber>()
         val numbersCount = binding.contactNumbersHolder.childCount
         for (i in 0 until numbersCount) {
@@ -1545,13 +1863,14 @@ class EditContactActivity : ContactActivity() {
                 }
 
                 val isPrimary = numberHolder.defaultToggleIcon.tag == 1
+                record(numberHolder.root)
                 phoneNumbers.add(PhoneNumber(number, numberType, numberLabel, normalizedNumber, isPrimary))
             }
         }
         return phoneNumbers
     }
 
-    private fun getFilledEmails(): ArrayList<Email> {
+    private fun getFilledEmails(record: (View) -> Unit = {}): ArrayList<Email> {
         val emails = ArrayList<Email>()
         val emailsCount = binding.contactEmailsHolder.childCount
         for (i in 0 until emailsCount) {
@@ -1561,13 +1880,14 @@ class EditContactActivity : ContactActivity() {
             val emailLabel = if (emailType == CommonDataKinds.Email.TYPE_CUSTOM) emailHolder.contactEmailType.value else ""
 
             if (email.isNotEmpty()) {
+                record(emailHolder.root)
                 emails.add(Email(email, emailType, emailLabel))
             }
         }
         return emails
     }
 
-    private fun getFilledAddresses(): ArrayList<Address> {
+    private fun getFilledAddresses(record: (View) -> Unit = {}): ArrayList<Address> {
         val addresses = ArrayList<Address>()
         val addressesCount = binding.contactAddressesHolder.childCount
         for (i in 0 until addressesCount) {
@@ -1596,8 +1916,14 @@ class EditContactActivity : ContactActivity() {
                 val addressLabel = if (addressType == StructuredPostal.TYPE_CUSTOM)
                      structuredAddressHolder.contactStructuredAddressType.value else ""
 
-                if (address.isNotEmpty()) {
-                    addresses.add(Address(address, addressType, addressLabel, country, region, city, postcode, pobox,
+                val original = originalFieldOrigins[addressHolderView]?.let { baselineContact?.addresses?.getOrNull(it) }
+                val untouchedParts = original != null && original.country == country && original.region == region &&
+                    original.city == city && original.postcode == postcode && original.pobox == pobox &&
+                    original.street == street && original.neighborhood == neighborhood
+                val displayAddress = if (untouchedParts) checkNotNull(original).value else address
+                if (displayAddress.isNotEmpty()) {
+                    record(addressHolderView)
+                    addresses.add(Address(displayAddress, addressType, addressLabel, country, region, city, postcode, pobox,
                             street, neighborhood))
                 }
             } else {
@@ -1607,13 +1933,15 @@ class EditContactActivity : ContactActivity() {
                 val addressLabel = if (addressType == StructuredPostal.TYPE_CUSTOM) addressHolder.contactAddressType.value else ""
 
                 if (address.isNotEmpty()) {
+                    record(addressHolderView)
                     // DumberKit: an address left as it was keeps its separate parts (city, postcode…), which this
                     // single field doesn't show; without them it counted as changed and saving lost them
-                    val original = contact?.addresses?.getOrNull(i)
+                    val original = originalFieldOrigins[addressHolderView]?.let { baselineContact?.addresses?.getOrNull(it) }
                     if (original != null && original.value == address && original.type == addressType && original.label == addressLabel) {
                         addresses.add(original)
                     } else {
-                        addresses.add(Address(address, addressType, addressLabel, "", "", "", "", "", "", ""))
+                        addresses.add(original?.copy(value = address, type = addressType, label = addressLabel)
+                            ?: Address(address, addressType, addressLabel, "", "", "", "", "", "", ""))
                     }
                 }
             }
@@ -1621,7 +1949,7 @@ class EditContactActivity : ContactActivity() {
         return addresses
     }
 
-    private fun getFilledIMs(): ArrayList<IM> {
+    private fun getFilledIMs(record: (View) -> Unit = {}): ArrayList<IM> {
         val IMs = ArrayList<IM>()
         val IMsCount = binding.contactImsHolder.childCount
         for (i in 0 until IMsCount) {
@@ -1631,13 +1959,14 @@ class EditContactActivity : ContactActivity() {
             val IMLabel = if (IMType == Im.PROTOCOL_CUSTOM) IMsHolder.contactImType.value else ""
 
             if (IM.isNotEmpty()) {
+                record(IMsHolder.root)
                 IMs.add(IM(IM, IMType, IMLabel))
             }
         }
         return IMs
     }
 
-    private fun getFilledEvents(): ArrayList<Event> {
+    private fun getFilledEvents(record: (View) -> Unit = {}): ArrayList<Event> {
         val unknown = getString(org.fossify.commons.R.string.unknown)
         val events = ArrayList<Event>()
         val eventsCount = binding.contactEventsHolder.childCount
@@ -1647,114 +1976,27 @@ class EditContactActivity : ContactActivity() {
             val eventType = getEventTypeId(eventHolder.contactEventType.value)
 
             if (event.isNotEmpty() && event != unknown) {
+                record(eventHolder.root)
                 events.add(Event(eventHolder.contactEvent.tag.toString(), eventType))
             }
         }
         return events
     }
 
-    private fun getFilledWebsites(): ArrayList<String> {
+    private fun getFilledWebsites(record: (View) -> Unit = {}): ArrayList<String> {
         val websites = ArrayList<String>()
         val websitesCount = binding.contactWebsitesHolder.childCount
         for (i in 0 until websitesCount) {
             val websiteHolder = ItemEditWebsiteBinding.bind(binding.contactWebsitesHolder.getChildAt(i))
             val website = websiteHolder.contactWebsite.value
             if (website.isNotEmpty()) {
+                record(websiteHolder.root)
                 websites.add(website)
             }
         }
         return websites
     }
 
-    private fun insertNewContact(deleteCurrentContact: Boolean) {
-        isSaving = true
-        if (!deleteCurrentContact) {
-            toast(R.string.inserting)
-        }
-
-        if (ContactsHelper(this@EditContactActivity).insertContact(contact!!)) {
-            if (deleteCurrentContact) {
-                contact!!.source = originalContactSource
-                ContactsHelper(this).deleteContact(contact!!, false) {
-                    setResult(Activity.RESULT_OK)
-                    hideKeyboard()
-                    finish()
-                }
-            } else {
-                setResult(Activity.RESULT_OK)
-                hideKeyboard()
-                finish()
-            }
-        } else {
-            toast(org.fossify.commons.R.string.unknown_error_occurred)
-        }
-    }
-
-    private fun updateContact(photoUpdateStatus: Int, primaryState: Pair<PhoneNumber?, PhoneNumber?>) {
-        isSaving = true
-        if (ContactsHelper(this@EditContactActivity).updateContact(contact!!, photoUpdateStatus)) {
-            val status = getPrimaryNumberStatus(primaryState.first, primaryState.second)
-            if (status != PrimaryNumberStatus.UNCHANGED) {
-                updateDefaultNumberForDuplicateContacts(primaryState, status) {
-                    setResult(Activity.RESULT_OK)
-                    hideKeyboard()
-                    finish()
-                }
-            } else {
-                setResult(Activity.RESULT_OK)
-                hideKeyboard()
-                finish()
-            }
-        } else {
-            toast(org.fossify.commons.R.string.unknown_error_occurred)
-        }
-    }
-
-    private fun updateDefaultNumberForDuplicateContacts(
-        toggleState: Pair<PhoneNumber?, PhoneNumber?>,
-        primaryStatus: PrimaryNumberStatus,
-        callback: () -> Unit
-    ) {
-        val contactsHelper = ContactsHelper(this)
-
-        // same as ContactsHelper.getDuplicatesOfContact(), without loading every contact first
-        val findDuplicates: ((ArrayList<Contact>) -> Unit) -> Unit = { done ->
-            if (contact!!.isPrivate()) {
-                contactsHelper.getDuplicatesOfContact(contact!!, false, done)
-            } else {
-                ensureBackgroundThread { done(findDuplicatesOfContact(contact!!)) }
-            }
-        }
-
-        findDuplicates { contacts ->
-            ensureBackgroundThread {
-                val displayContactSources = getVisibleContactSources()
-                contacts.filter { displayContactSources.contains(it.source) }.forEach { contact ->
-                    val duplicate = contactsHelper.getContactWithId(contact.id, contact.isPrivate())
-                    if (duplicate != null) {
-                        if (primaryStatus == PrimaryNumberStatus.UNSTARRED) {
-                            val number = duplicate.phoneNumbers.find { it.normalizedNumber == toggleState.first!!.normalizedNumber }
-                            number?.isPrimary = false
-                        } else if (primaryStatus == PrimaryNumberStatus.STARRED) {
-                            val number = duplicate.phoneNumbers.find { it.normalizedNumber == toggleState.second!!.normalizedNumber }
-                            if (number != null) {
-                                duplicate.phoneNumbers.forEach {
-                                    it.isPrimary = false
-                                }
-                                number.isPrimary = true
-                            }
-                        }
-
-                        contactsHelper.updateContact(duplicate, PHOTO_UNCHANGED)
-                    }
-                }
-
-                runOnUiThread {
-                    callback.invoke()
-                }
-            }
-        }
-    }
 
     private fun getPrimaryNumberStatus(oldPrimary: PhoneNumber?, newPrimary: PhoneNumber?): PrimaryNumberStatus {
         return if (oldPrimary != null && newPrimary != null && oldPrimary != newPrimary) {
@@ -1871,20 +2113,24 @@ class EditContactActivity : ContactActivity() {
         resources.getDrawable(if (on) org.fossify.commons.R.drawable.ic_star_vector else org.fossify.commons.R.drawable.ic_star_outline_vector)
 
     private fun trySetPhoto() {
+        val displayed = contact ?: return
+        if (pendingPhoto != null || saveGate.active || deleteGate.active) return
         val items = arrayListOf(
             RadioItem(TAKE_PHOTO, getString(org.fossify.commons.R.string.take_photo)),
             RadioItem(CHOOSE_PHOTO, getString(org.fossify.commons.R.string.choose_photo))
         )
 
-        if (currentContactPhotoPath.isNotEmpty() || contact!!.photo != null) {
+        if (currentContactPhotoPath.isNotEmpty() || displayed.photo != null) {
             items.add(RadioItem(REMOVE_PHOTO, getString(R.string.remove_photo)))
         }
 
         DpadRadioGroupDialog(this, items) {
+            if (displayed !== contact || pendingPhoto != null || saveGate.active || deleteGate.active) return@DpadRadioGroupDialog
             when (it as Int) {
                 TAKE_PHOTO -> startTakePhotoIntent()
                 CHOOSE_PHOTO -> startChoosePhotoIntent()
                 else -> {
+                    photoTicket++
                     showPhotoPlaceholder(binding.contactPhoto)
                     binding.contactPhotoBottomShadow.beGone()
                 }
@@ -1950,52 +2196,62 @@ class EditContactActivity : ContactActivity() {
         contact!!.notes = note
     }
 
-    private fun startTakePhotoIntent() {
-        hideKeyboard()
-        val uri = getCachePhotoUri()
-        lastPhotoIntentUri = uri
-        Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-            putExtra(MediaStore.EXTRA_OUTPUT, uri)
-
-            try {
-                startActivityForResult(this, INTENT_TAKE_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+    private fun launchPhotoIntent(intent: Intent, kind: Int) {
+        try {
+            startActivityForResult(intent, kind)
+        } catch (e: Exception) {
+            pendingPhoto?.input?.delete()
+            pendingPhoto?.output?.delete()
+            pendingPhoto = null
+            if (e is ActivityNotFoundException) toast(org.fossify.commons.R.string.no_app_found)
+            else toast(R.string.contacts_photo_retry)
         }
     }
 
-    private fun startChoosePhotoIntent() {
+    private fun startTakePhotoIntent() {
+        val target = contact ?: return
         hideKeyboard()
-        val uri = getCachePhotoUri()
-        lastPhotoIntentUri = uri
-        Intent(Intent.ACTION_PICK).apply {
-            type = "image/*"
-            clipData = ClipData("Attachment", arrayOf("text/uri-list"), ClipData.Item(uri))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        val output = runCatching(::newPhotoCache).getOrElse {
+            toast(R.string.contacts_photo_retry)
+            return
+        }
+        val uri = getCachePhotoUri(output)
+        pendingPhoto = PhotoRequest(INTENT_TAKE_PHOTO, target, ++photoTicket, output = output)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri("Contact photo output", uri)
+        launchPhotoIntent(intent, INTENT_TAKE_PHOTO)
+    }
 
-            try {
-                startActivityForResult(this, INTENT_CHOOSE_PHOTO)
-            } catch (e: ActivityNotFoundException) {
-                toast(org.fossify.commons.R.string.no_app_found)
-            } catch (e: Exception) {
-                showErrorToast(e)
-            }
+    private fun startChoosePhotoIntent() {
+        val target = contact ?: return
+        hideKeyboard()
+        pendingPhoto = PhotoRequest(INTENT_CHOOSE_PHOTO, target, ++photoTicket)
+        val intent = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try {
+            startActivityForResult(intent, INTENT_CHOOSE_PHOTO)
+        } catch (_: ActivityNotFoundException) {
+            // Some keypad ROMs have a Gallery picker but no generic document picker.
+            launchPhotoIntent(Intent(Intent.ACTION_PICK).setType("image/*"), INTENT_CHOOSE_PHOTO)
+        } catch (_: Exception) {
+            pendingPhoto = null
+            toast(R.string.contacts_photo_retry)
         }
     }
 
     override fun customRingtoneSelected(ringtonePath: String) {
-        contact!!.ringtone = ringtonePath
+        val target = contact ?: return
+        if (saveGate.active || deleteGate.active) return
+        target.ringtone = ringtonePath
         binding.contactRingtone.text = ringtonePath.getFilenameFromPath()
     }
 
     override fun systemRingtoneSelected(uri: Uri?) {
-        contact!!.ringtone = uri?.toString() ?: ""
-        val contactRingtone = RingtoneManager.getRingtone(this, uri)
-        binding.contactRingtone.text = contactRingtone.getTitle(this)
+        val target = contact ?: return
+        if (saveGate.active || deleteGate.active) return
+        target.ringtone = uri?.toString().orEmpty()
+        binding.contactRingtone.text = getRingtoneTitle(uri)
     }
 
     private fun getPhoneNumberTypeId(value: String) = when (value) {
@@ -2043,32 +2299,55 @@ class EditContactActivity : ContactActivity() {
         else -> Im.PROTOCOL_CUSTOM
     }
 
-    private fun setupAutoComplete(nameTextViews: List<MyAutoCompleteTextView>) {
-        ContactsHelper(this).getContacts { contacts ->
-            val adapter = AutoCompleteTextViewAdapter(this, contacts)
-            val handler = Handler(mainLooper)
-            nameTextViews.forEach { view ->
-                view.setAdapter(adapter)
-                view.setOnItemClickListener { _, _, position, _ ->
-                    val selectedContact = adapter.resultList[position]
+    private var nameAutocompleteBinding = 0L
+    private var nameAutocompleteEpoch = 0L
+    private var nameAutocompleteField: MyAutoCompleteTextView? = null
+    private var nameAutocompleteText: String? = null
 
-                    if (binding.contactFirstName.isVisible()) {
-                        binding.contactFirstName.setText(selectedContact.firstName)
+    private fun cancelNameAutocomplete() {
+        nameAutocompleteEpoch++
+        nameAutocompleteField = null
+        nameAutocompleteText = null
+    }
+
+    private val nameAutocompleteWatchers = mutableMapOf<MyAutoCompleteTextView, android.text.TextWatcher>()
+
+    private fun setupAutoComplete(nameTextViews: List<MyAutoCompleteTextView>) {
+        cancelNameAutocomplete()
+        val load = ++nameAutocompleteBinding
+        ContactsHelper(this).getContacts { contacts ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed || nameAutocompleteBinding != load) return@runOnUiThread
+                for (view in nameTextViews) {
+                    val adapter = AutoCompleteTextViewAdapter(this, contacts) { query ->
+                        if (nameAutocompleteField === view && nameAutocompleteText == query && view.isAttachedToWindow &&
+                            view.hasFocus() && view.hasWindowFocus() && !isFinishing && !isDestroyed && !saveGate.active &&
+                            !deleteGate.active && view.text.toString() == query) nameAutocompleteEpoch else null
                     }
-                    if (binding.contactMiddleName.isVisible()) {
-                        binding.contactMiddleName.setText(selectedContact.middleName)
+                    view.setAdapter(adapter)
+                    nameAutocompleteWatchers.remove(view)?.let(view::removeTextChangedListener)
+                    nameAutocompleteWatchers[view] = view.doAfterTextChanged {
+                        if (view.isPerformingCompletion || !view.hasFocus() || !view.hasWindowFocus()) return@doAfterTextChanged
+                        nameAutocompleteEpoch++
+                        nameAutocompleteField = view
+                        nameAutocompleteText = it?.toString()
                     }
-                    if (binding.contactSurname.isVisible()) {
-                        binding.contactSurname.setText(selectedContact.surname)
+                    view.setOnItemClickListener { _, _, position, _ ->
+                        val selectedContact = adapter.resultList.getOrNull(position) ?: return@setOnItemClickListener
+                        cancelNameAutocomplete()
+                        if (binding.contactFirstName.isVisible()) binding.contactFirstName.setText(selectedContact.firstName, false)
+                        if (binding.contactMiddleName.isVisible()) binding.contactMiddleName.setText(selectedContact.middleName, false)
+                        if (binding.contactSurname.isVisible()) binding.contactSurname.setText(selectedContact.surname, false)
+                        cancelNameAutocomplete()
                     }
-                }
-                view.doAfterTextChanged {
-                    handler.postDelayed({
-                        adapter.autoComplete = true
-                        adapter.filter.filter(it)
-                    }, AUTO_COMPLETE_DELAY)
                 }
             }
         }
     }
+
+}
+
+/** Exported system entry; never consumes this app’s internal contact IDs. */
+class ExternalEditContactActivity : EditContactActivity() {
+    override val externalContactEntry = true
 }

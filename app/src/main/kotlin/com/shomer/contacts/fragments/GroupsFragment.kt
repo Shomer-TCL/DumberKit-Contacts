@@ -31,7 +31,7 @@ class GroupsFragment(context: Context, attributeSet: AttributeSet) : MyViewPager
     private fun showNewGroupsDialog() {
         CreateNewGroupDialog(activity as SimpleActivity) { newGroup ->
             (activity as? MainActivity)?.apply {
-                focusGroupAfterRefresh = newGroup.title
+                focusGroupAfterRefresh = newGroup.id
                 refreshContacts(TAB_GROUPS)
             }
         }

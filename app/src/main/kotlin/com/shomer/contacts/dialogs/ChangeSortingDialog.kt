@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.extensions.beGoneIf
 import org.fossify.commons.extensions.getAlertDialogBuilder
@@ -19,7 +20,9 @@ class ChangeSortingDialog(val activity: BaseSimpleActivity, private val showCust
             .setPositiveButton(org.fossify.commons.R.string.ok) { dialog, which -> dialogConfirmed() }
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
-                activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.sort_by)
+                activity.setupDialogStuff(binding.root, this, org.fossify.commons.R.string.sort_by) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
+                }
             }
 
         currSorting = if (showCustomSorting && config.isCustomOrderSelected) {

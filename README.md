@@ -21,7 +21,8 @@ The **Menu** key below is Android's `KEYCODE_MENU` or the **left soft key** (`SO
 
 ### Contact list
 
-The main screen has three tabs – Contacts, Favorites and Groups – and opens on the one you used last. The focus
+The main screen offers Contacts, Favorites and Groups. It opens on the visible default tab set in Settings,
+or the first visible tab if that default is hidden. Choose Last used to restore the previous visible tab position. The focus
 starts on the **Ab** button in the top bar, one press of ↓ takes you to the first contact.
 
 | Key | What it does |
@@ -30,7 +31,7 @@ starts on the **Ab** button in the top bar, one press of ↓ takes you to the fi
 | **← / →** | Switch between Contacts, Favorites and Groups; each tab starts on its first item |
 | **OK** | Open the contact |
 | **Hold OK** | Send SMS, add to or remove from favorites, edit, share, delete |
-| **Call** (green key) | Call the selected contact |
+| **Call** (green key) | Open Phone with the selected number |
 | **#** | Send an SMS to the selected contact |
 | **\*** | Jump to a letter (same as the *Ab* button) |
 | **0–9** | Search: opens the search with that digit; digits match names by T9 (2 = ABC … 9 = WXYZ, 0 = space, Hebrew letters on the Israeli keypad layout) and phone numbers |
@@ -58,8 +59,8 @@ icons and the contact's storage is shown at the bottom.
 | Key | What it does |
 | --- | --- |
 | **↑ / ↓** | Move through the numbers and the actions |
-| **OK** | Call the selected number, or run the selected action |
-| **Call** | Call the selected number |
+| **OK** | Open Phone with the selected number, or run the selected action |
+| **Call** | Open Phone with the selected number |
 | **#** | Send an SMS to the selected number |
 | **Menu** | Edit, share, delete, open with another app, choose which fields are shown |
 
@@ -113,8 +114,14 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
 ### What else it does
 
 - Numbers are formatted for your country and the default number is marked with a small star.
-- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. An import goes
-  straight into the phone's own contacts (no target picker).
+- Import and export vCard (.vcf) files through Android's own file picker, plus automatic backups. After confirmation,
+  imports go into the phone's local contacts. One import supports up to 8 MiB and 2,000 complete vCards; split a larger
+  backup into smaller files. Files shared by other apps must use Android's shared content links.
+  The Settings row and notification show progress. Once the private copy is ready, Back or Home does not cancel
+  the job. An interrupted initial copy makes no contact changes. If Android interrupts a write, that card is
+  counted as uncertain and is not attempted
+  again automatically, since it may already be in Contacts. Check uncertain entries before importing
+  the same file again. Background notifications require notification permission on Android 13+.
 - No ads, no tracking and no internet access. Your contacts stay in Android's own contact storage – on the phone,
   the SIM or your sync account – and other apps keep seeing them as usual.
 - Portrait only, sized for small screens, and translated into over 40 languages.
@@ -132,6 +139,9 @@ The release build is signed with the key from `keystore.properties` (see `keysto
 signed before it can be installed. Debug builds are noticeably slower on low-end keypad phones; judge the speed on a
 release build.
 
+Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
+published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
+
 ## License
 
 GNU General Public License v3.0, see [LICENSE](LICENSE). See [NOTICE](NOTICE) for the upstream projects, the
@@ -145,3 +155,15 @@ changes and the libraries the app uses.
 - [DumberKit: Contacts](https://github.com/lbockaj/DumberKit-Contacts) by Lukas (lbockaj) (GPL-3.0): the rework for
   keypad phones.
 - Modified for the Shomer ROM by Shomer in 2026.
+
+### Backup and Phone privacy
+
+Exports use ordinary plaintext vCards. Choose the exact accounts and a destination folder. Large exports are split into individually restorable numbered vCards. Each part fits the 8 MiB / 2,000-card limits; a set can contain up to 32 parts and 128 MiB. For larger books, export smaller selections of accounts. After upgrading, reselect the accounts for automatic backup; old name-only approvals do not carry forward. Backups do not replace existing names. If Settings reports that the last automatic backup failed, check the selected accounts and destination. A backup is not published if a selected contact cannot be exported completely. For local folders that do not support atomic file moves, choose another destination rather than relying on a partial backup. Android app-data backup and device-transfer extraction are disabled separately from these user-approved vCards.
+
+Imports are pinned to the exact Android local account. If the destination changes, the import stops instead of redirecting to an account that may sync. The copy phase can be canceled without writing contacts, and times out if the provider stalls. Reimporting a card recorded by the new importer skips its existing receipt; previously imported contacts without receipts are not guessed or merged.
+
+Private contacts stay private by default. The optional access switch only admits a matching, same-signed Shomer Phone with Contacts permission; enable it again after upgrading if wanted. Contacts sends call destinations to the Android dialer for preview; Phone owns calling confirmation and line selection.
+
+### Verifying a backup set
+
+New backups finish with a .contacts-set.json manifest. It lists the ordered vCard filenames, byte sizes, and SHA-256 values, and is published only after the app verifies the written parts. To restore a whole set, open **Settings → Import contacts → Verified backup set**, choose its folder, and select the manifest. Contacts checks every listed file and stages the verified copies before writing contacts; the restore itself can finish partially if an Android provider refuses a write. If an interrupted backup has numbered files but no matching manifest, treat the set as incomplete. Older standalone vCards still import via the single-file option. A vCard does not recreate provider accounts, credentials, raw-contact links, permission grants, or device-specific ringtone storage.

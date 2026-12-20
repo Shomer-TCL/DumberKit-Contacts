@@ -1,10 +1,10 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.ContactsHelper
-import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
 import com.shomer.contacts.R
@@ -14,12 +14,14 @@ import com.shomer.contacts.adapters.FilterContactSourcesAdapter
 import com.shomer.contacts.databinding.DialogExportContactsBinding
 import com.shomer.contacts.extensions.config
 import java.io.File
+import com.shomer.contacts.helpers.ExportAccounts
 
 class ExportContactsDialog(
     val activity: SimpleActivity, val path: String, val hidePath: Boolean,
     private val callback: (file: File, ignoredContactSources: HashSet<String>) -> Unit
 ) {
     private var ignoreClicks = false
+    private var closed = false
     private var realPath = if (path.isEmpty()) activity.internalStoragePath else path
     private var contactSources = ArrayList<ContactSource>()
     private var contacts = ArrayList<Contact>()
@@ -44,15 +46,21 @@ class ExportContactsDialog(
             }
 
             ContactsHelper(activity).getContactSources { contactSources ->
-                contactSources.mapTo(this@ExportContactsDialog.contactSources) { it.copy() }
-                isContactSourcesReady = true
-                processDataIfReady(this)
+                activity.runOnUiThread {
+                    if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    contactSources.mapTo(this@ExportContactsDialog.contactSources) { it.copy() }
+                    isContactSourcesReady = true
+                    processDataIfReady(this)
+                }
             }
 
             ContactsHelper(activity).getContacts(getAll = true) { contacts ->
-                contacts.mapTo(this@ExportContactsDialog.contacts) { it.copy() }
-                isContactsReady = true
-                processDataIfReady(this)
+                activity.runOnUiThread {
+                    if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    contacts.mapTo(this@ExportContactsDialog.contacts) { it.copy() }
+                    isContactsReady = true
+                    processDataIfReady(this)
+                }
             }
         }
 
@@ -61,6 +69,8 @@ class ExportContactsDialog(
             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
             .apply {
                 activity.setupDialogStuff(binding.root, this, R.string.export_contacts) { alertDialog ->
+                    installOwnedDpadDialog(alertDialog, activity)
+                    alertDialog.setOnDismissListener { closed = true }
                     binding.exportContactsFilename.moveFocusOnUpDown()
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         if (binding.exportContactsList.adapter == null || ignoreClicks) {
@@ -69,28 +79,35 @@ class ExportContactsDialog(
 
                         val filename = binding.exportContactsFilename.value
                         when {
-                            filename.isEmpty() -> activity.toast(org.fossify.commons.R.string.empty_name)
+                            filename.isEmpty() -> {
+                                activity.toast(org.fossify.commons.R.string.empty_name)
+                                binding.exportContactsFilename.requestFocus()
+                            }
                             filename.isAValidFilename() -> {
                                 val file = File(realPath, "$filename.vcf")
                                 if (!hidePath && file.exists()) {
                                     activity.toast(org.fossify.commons.R.string.name_taken)
+                                    binding.exportContactsFilename.requestFocus()
                                     return@setOnClickListener
                                 }
 
                                 ignoreClicks = true
-                                ensureBackgroundThread {
-                                    activity.config.lastExportPath = file.absolutePath.getParentPath()
-                                    val selectedSources = (binding.exportContactsList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
-                                    val ignoredSources = contactSources
-                                        .filter { !selectedSources.contains(it) }
-                                        .map { it.getFullIdentifier() }
-                                        .toHashSet()
-                                    callback(file, ignoredSources)
-                                    alertDialog.dismiss()
+                                activity.config.lastExportPath = file.absolutePath.getParentPath()
+                                val selectedSources = (binding.exportContactsList.adapter as FilterContactSourcesAdapter).getSelectedContactSources()
+                                val approved = selectedSources.mapTo(hashSetOf(), ExportAccounts::key)
+                                if (approved.isEmpty()) {
+                                    ignoreClicks = false
+                                    activity.toast(org.fossify.commons.R.string.no_entries_for_exporting)
+                                    return@setOnClickListener
                                 }
+                                alertDialog.dismiss()
+                                callback(file, approved)
                             }
 
-                            else -> activity.toast(org.fossify.commons.R.string.invalid_name)
+                            else -> {
+                                activity.toast(org.fossify.commons.R.string.invalid_name)
+                                binding.exportContactsFilename.requestFocus()
+                            }
                         }
                     }
                 }
@@ -112,7 +129,7 @@ class ExportContactsDialog(
         contactSources.addAll(contactSourcesWithCount)
 
         activity.runOnUiThread {
-            binding.exportContactsList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, activity.getVisibleContactSources())
+            binding.exportContactsList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, emptyList(), exactOnly = true)
         }
     }
 }

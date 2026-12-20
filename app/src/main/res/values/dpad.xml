@@ -171,4 +171,5 @@
         <item name="android:focusable">true</item>
         <item name="android:focusableInTouchMode">false</item>
     </style>
+    <item type="id" name="dpad_focus_retry"/>
 </resources>

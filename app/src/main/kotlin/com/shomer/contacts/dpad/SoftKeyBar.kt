@@ -91,9 +91,16 @@ private fun softKeyBar(activity: Activity, left: String, right: String): View {
 
 /** Right soft key = Back, acted on when the key comes up (like the Menu key) so the next screen never sees it. */
 class SoftKeyCallback(private val activity: Activity, private val inner: Window.Callback) : Window.Callback by inner {
+    private val backPress = ReleaseKeyPress()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) backPress.cancel()
+        inner.onWindowFocusChanged(hasFocus)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_SOFT_RIGHT) {
-            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            if (backPress.handle(event)) {
                 if (activity is ComponentActivity) {
                     activity.onBackPressedDispatcher.onBackPressed()
                 } else {

@@ -1,6 +1,7 @@
 package com.shomer.contacts.dialogs
 
 import android.view.KeyEvent
+import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.reddit.indicatorfastscroll.FastScrollItemIndicator
@@ -11,7 +12,10 @@ import com.shomer.contacts.R
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.SelectContactsAdapter
 import com.shomer.contacts.databinding.DialogSelectContactBinding
+import com.shomer.contacts.dpad.installOwnedDpadDialog
+import com.shomer.contacts.dpad.PickerSideNavigation
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.ContactSelection
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import java.util.Locale
@@ -23,9 +27,11 @@ class SelectContactsDialog(
     private var dialog: AlertDialog? = null
     private val binding = DialogSelectContactBinding.inflate(activity.layoutInflater)
     private var initiallySelectedContacts = ArrayList<Contact>()
+    private var visibleContacts = ArrayList<Contact>()
+    private var selectionSubmitted = false
 
     init {
-        var allContacts = initialContacts
+        var allContacts = ArrayList(initialContacts)
         if (selectContacts == null) {
             val contactSources = activity.getVisibleContactSources()
             allContacts = allContacts.filter { contactSources.contains(it.source) } as ArrayList<Contact>
@@ -36,15 +42,20 @@ class SelectContactsDialog(
 
             initiallySelectedContacts = allContacts.filter { it.starred == 1 } as ArrayList<Contact>
         } else {
-            initiallySelectedContacts = selectContacts
+            initiallySelectedContacts = ArrayList(selectContacts)
         }
+        visibleContacts = allContacts
 
         // if selecting multiple contacts is disabled, react on first contact click and dismiss the dialog
         val contactClickCallback: ((Contact) -> Unit)? = if (allowSelectMultiple) {
             null
         } else { contact ->
-            callback(arrayListOf(contact), arrayListOf())
-            dialog!!.dismiss()
+            val showing = dialog?.takeIf { it.isShowing }
+            if (showing != null && !selectionSubmitted && !activity.isFinishing && !activity.isDestroyed) {
+                selectionSubmitted = true
+                showing.dismiss()
+                callback(arrayListOf(contact), arrayListOf())
+            }
         }
 
         binding.apply {
@@ -71,8 +82,16 @@ class SelectContactsDialog(
         builder.apply {
             activity.setupDialogStuff(binding.root, this) { alertDialog ->
                 dialog = alertDialog
-                binding.selectContactList.post { binding.selectContactList.focusItem(0) }
-                alertDialog.setOnKeyListener { _, keyCode, event -> handleSideKeys(keyCode, event) }
+                binding.root.post {
+                    if (!alertDialog.isShowing || !binding.root.isAttachedToWindow) return@post
+                    if (allContacts.isEmpty()) {
+                        // An empty list has no first row. Put keypad users on the safe exit, not Save.
+                        binding.selectContactCancel.requestFocusFromTouch()
+                    } else {
+                        binding.selectContactList.focusItem(0)
+                    }
+                }
+                installOwnedDpadDialog(alertDialog, activity, onOtherKey = ::handleSideKeys)
             }
         }
     }
@@ -81,7 +100,7 @@ class SelectContactsDialog(
 
     private fun setupSideActions() {
         binding.apply {
-            selectContactSave.beVisibleIf(allowSelectMultiple)
+            selectContactSave.beVisibleIf(allowSelectMultiple && visibleContacts.isNotEmpty())
             selectContactSave.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_save_green))
             selectContactCancel.applyColorFilter(ContextCompat.getColor(activity, R.color.dpad_cancel_red))
             listOf(selectContactSave, selectContactCancel).forEach { it.applyDpadFocusHighlight() }
@@ -94,37 +113,41 @@ class SelectContactsDialog(
         }
     }
 
-    /** Right from any row jumps to Save (or Cancel), left from there back to the row. */
+    /** Move toward the visible side actions, then back to the same list row. */
     private fun handleSideKeys(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false
         val list = binding.selectContactList
-        val onSide = binding.selectContactSave.isFocused || binding.selectContactCancel.isFocused
-        val target = when {
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && list.hasFocus() -> if (allowSelectMultiple) binding.selectContactSave else binding.selectContactCancel
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && onSide -> return true
-            keyCode == KeyEvent.KEYCODE_DPAD_LEFT && onSide -> null
-            else -> return false
-        }
-
+        val step = PickerSideNavigation.step(
+            physicalLeft = keyCode == KeyEvent.KEYCODE_DPAD_LEFT,
+            rtl = binding.root.layoutDirection == View.LAYOUT_DIRECTION_RTL,
+            inList = list.hasFocus(),
+            onAction = binding.selectContactSave.isFocused || binding.selectContactCancel.isFocused,
+            hasRows = visibleContacts.isNotEmpty(),
+        )
+        if (step == PickerSideNavigation.Step.PASS) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (target != null) {
-                lastListPosition = list.focusedAdapterPosition().coerceAtLeast(0)
-                target.requestFocus()
-            } else {
-                list.focusItem(lastListPosition)
+            when (step) {
+                PickerSideNavigation.Step.TO_ACTION -> {
+                    lastListPosition = list.focusedAdapterPosition().coerceAtLeast(0)
+                    val target = if (allowSelectMultiple && visibleContacts.isNotEmpty())
+                        binding.selectContactSave else binding.selectContactCancel
+                    target.requestFocus()
+                }
+                PickerSideNavigation.Step.TO_LIST -> list.focusItem(lastListPosition)
+                else -> Unit
             }
         }
         return true
     }
 
     private fun dialogConfirmed() {
-        ensureBackgroundThread {
-            val adapter = binding.selectContactList.adapter as? SelectContactsAdapter
-            val selectedContacts = adapter?.getSelectedItemsSet()?.toList() ?: ArrayList()
-
-            val newlySelectedContacts = selectedContacts.filter { !initiallySelectedContacts.contains(it) } as ArrayList
-            val unselectedContacts = initiallySelectedContacts.filter { !selectedContacts.contains(it) } as ArrayList
-            callback(newlySelectedContacts, unselectedContacts)
+        if (selectionSubmitted || dialog?.isShowing != true || visibleContacts.isEmpty() || activity.isFinishing || activity.isDestroyed) return
+        val adapter = binding.selectContactList.adapter as? SelectContactsAdapter ?: return
+        selectionSubmitted = true
+        val (added, removed) = ContactSelection.diffVisible(initiallySelectedContacts, adapter.getSelectedItems(), visibleContacts) {
+            it.id to it.isPrivate()
         }
+        ensureBackgroundThread { callback(added, removed) }
     }
 
     private fun setupFastscroller(allContacts: ArrayList<Contact>) {
