@@ -175,6 +175,9 @@ open class EditContactActivity : ContactActivity() {
         private const val INTENT_TAKE_PHOTO = 1
         private const val INTENT_CHOOSE_PHOTO = 2
         private const val INTENT_CROP_PHOTO = 3
+        private const val STATE_PHOTO = "edit_contact_pending_photo"
+        private const val PHOTO_RESULT_CODE = "result_code"
+        private const val PHOTO_RESULT_URI = "result_uri"
 
         private const val TAKE_PHOTO = 1
         private const val CHOOSE_PHOTO = 2
@@ -187,6 +190,8 @@ open class EditContactActivity : ContactActivity() {
     private data class PhotoRequest(val kind: Int, val owner: Contact, val ticket: Long,
         val output: File? = null, val input: File? = null)
     private var pendingPhoto: PhotoRequest? = null
+    private var restoringPhoto: Bundle? = null
+    private var savedPhoto: PhotoRequest? = null
     private var photoTicket = 0L
     private val saveGate = ContactWriteGate()
     private var sourceRevision = 0
@@ -207,6 +212,7 @@ open class EditContactActivity : ContactActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoringPhoto = savedInstanceState?.getBundle(STATE_PHOTO)
         setContentView(binding.root)
 
         if (checkAppSideloading()) {
@@ -250,9 +256,99 @@ open class EditContactActivity : ContactActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val request = pendingPhoto
+        val state = request?.let(::stateForPhotoRequest) ?: restoringPhoto
+        if (state != null) outState.putBundle(STATE_PHOTO, state)
+        savedPhoto = request?.takeIf { state != null }
+    }
+
+    // Persist only app-owned temporary file names and an exact provider revision, never a draft/photo blob.
+    // Old private contacts have no durable revision, so an unprovable owner continues to fail closed.
+    private fun stateForPhotoRequest(request: PhotoRequest): Bundle? {
+        val revision = originalRevision
+        if (request.owner.id != 0 && (request.owner.isPrivate() || revision == null)) return null
+        return Bundle().apply {
+            putInt("kind", request.kind)
+            putInt("owner_id", request.owner.id)
+            putString("source_action", intent.action)
+            putString("source_data", intent.dataString)
+            putString("input_name", request.input?.name)
+            putString("output_name", request.output?.name)
+            if (revision != null) {
+                putInt("raw_id", revision.rawId)
+                putLong("version", revision.version)
+                putLong("aggregate", revision.aggregate ?: Long.MIN_VALUE)
+                putString("account_name", revision.account.name)
+                putString("account_type", revision.account.type)
+                putString("account_dataset", revision.account.dataSet)
+            }
+        }
+    }
+
+    private fun restoredPhotoFile(state: Bundle, key: String): File? {
+        val name = state.getString(key) ?: return null
+        if (!name.startsWith("contacts-photo-") || !name.endsWith(".jpg") ||
+            name.length > 100 || name.any { !it.isLetterOrDigit() && it != '-' && it != '.' }
+        ) return null
+        return runCatching {
+            val dir = File(cacheDir, "my_cache").canonicalFile
+            val file = File(dir, name)
+            file.takeIf { it.isFile && it.canonicalFile == file }
+        }.getOrNull()
+    }
+
+    private fun restorePhotoRequest(owner: Contact) {
+        val state = restoringPhoto ?: return
+        restoringPhoto = null
+        val kind = state.getInt("kind")
+        val input = restoredPhotoFile(state, "input_name")
+        val output = restoredPhotoFile(state, "output_name")
+        val revision = originalRevision
+        val sameOwner = state.getInt("owner_id", -1) == owner.id &&
+            state.getString("source_action") == intent.action && state.getString("source_data") == intent.dataString &&
+            (owner.id == 0 || (revision != null && !owner.isPrivate() &&
+                state.getInt("raw_id", -1) == revision.rawId && state.getLong("version", -1L) == revision.version &&
+                state.getLong("aggregate", Long.MIN_VALUE) == (revision.aggregate ?: Long.MIN_VALUE) &&
+                state.getString("account_name") == revision.account.name &&
+                state.getString("account_type") == revision.account.type &&
+                state.getString("account_dataset") == revision.account.dataSet))
+        val complete = when (kind) {
+            INTENT_TAKE_PHOTO -> output != null
+            INTENT_CHOOSE_PHOTO -> true
+            INTENT_CROP_PHOTO -> input != null && output != null
+            else -> false
+        }
+        if (!sameOwner || !complete) {
+            input?.delete()
+            output?.delete()
+            toast(R.string.contacts_photo_retry)
+            return
+        }
+
+        pendingPhoto = PhotoRequest(kind, owner, ++photoTicket, output, input)
+        if (state.containsKey(PHOTO_RESULT_CODE)) {
+            val restored = state.getString(PHOTO_RESULT_URI)?.let { Intent().setData(Uri.parse(it)) }
+            receivePhotoResult(kind, state.getInt(PHOTO_RESULT_CODE), restored)
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
         if (requestCode !in INTENT_TAKE_PHOTO..INTENT_CROP_PHOTO) return
+        val restore = restoringPhoto
+        if (restore != null) {
+            if (restore.getInt("kind") == requestCode) {
+                restore.putInt(PHOTO_RESULT_CODE, resultCode)
+                restore.putString(PHOTO_RESULT_URI, resultData?.dataString)
+            }
+            return
+        }
+        receivePhotoResult(requestCode, resultCode, resultData)
+    }
+
+    private fun receivePhotoResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         val request = pendingPhoto
         if (request?.kind != requestCode) {
             if (request == null && resultCode == RESULT_OK) toast(R.string.contacts_photo_retry)
@@ -499,6 +595,7 @@ open class EditContactActivity : ContactActivity() {
         applyDpadHighlights()
         // after the rest of the setup, which clears the focus while hiding the keyboard
         binding.contactHolder.post { focusFirstName() }
+        restorePhotoRequest(loaded)
     }
 
     // ---- keypad (D-pad) editor ----
@@ -865,10 +962,17 @@ open class EditContactActivity : ContactActivity() {
     override fun onDestroy() {
         photoTicket++
         pendingPhoto?.let { request ->
-            request.input?.delete()
-            request.output?.delete()
+            if (isFinishing || request !== savedPhoto) {
+                request.input?.delete()
+                request.output?.delete()
+            }
+        }
+        if (isFinishing) restoringPhoto?.let { state ->
+            restoredPhotoFile(state, "input_name")?.delete()
+            restoredPhotoFile(state, "output_name")?.delete()
         }
         pendingPhoto = null
+        restoringPhoto = null
         super.onDestroy()
     }
 
@@ -2114,7 +2218,7 @@ open class EditContactActivity : ContactActivity() {
 
     private fun trySetPhoto() {
         val displayed = contact ?: return
-        if (pendingPhoto != null || saveGate.active || deleteGate.active) return
+        if (pendingPhoto != null || restoringPhoto != null || saveGate.active || deleteGate.active) return
         val items = arrayListOf(
             RadioItem(TAKE_PHOTO, getString(org.fossify.commons.R.string.take_photo)),
             RadioItem(CHOOSE_PHOTO, getString(org.fossify.commons.R.string.choose_photo))
