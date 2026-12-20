@@ -126,6 +126,13 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
   the SIM or your sync account – and other apps keep seeing them as usual.
 - Portrait only, sized for small screens, and translated into over 40 languages.
 
+## ROM requirements
+
+- Install identity: `com.shomer.contacts` on API 26+; local debug builds use `com.shomer.contacts.debug`. No app-specific `privapp-permissions` XML entry, platform signing, or default role is required for normal Contacts use.
+- Leave the Android Contacts Provider available (`com.android.contacts` authority). Public contacts and applicable account choices depend on that provider and the app's ordinary runtime Contacts grants. Private app-local storage is separate. Keep the Android document picker available for vCard import/export and backup destination selection; Android 13+ requires notification permission for background backup notices.
+- For dialing, keep a working Android dialer available. Contacts hands off to it for preview; the dialer owns call placement. Only the optional private-contact companion feature requires a matching same-signed Shomer Phone and Contacts permission; it stays off unless explicitly enabled. Use the matching production or debug package for both apps as appropriate. No privapp allowlist or signature bypass substitutes for the companion checks.
+- Test account visibility/editability, picker/backup behavior and D-pad navigation on the target ROM before a release.
+
 ## Build
 
 Needs JDK 17 or newer and the Android SDK (compileSdk 36).
@@ -141,6 +148,10 @@ release build.
 
 Builds resolve dependencies from the configured remote repositories by default. To test a development artifact
 published locally, explicitly add `-PuseMavenLocal=true`; do not use that flag for a release.
+
+## Test workflow
+
+**Android end-to-end checks** runs the FOSS debug unit suite, installs the debug APK on a fresh Android 11 AOSP emulator, inserts a synthetic contact through the editor, saves it and verifies the row again after restarting the app. Open **Actions → Android end-to-end checks → Run workflow** for a manual run. The workflow has read-only repository permissions and does not sign release APKs, upload artifacts, publish, or touch a physical phone. It does not replace Flip 2 hardware acceptance.
 
 ## License
 
