@@ -5,8 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Bundle
@@ -175,6 +178,7 @@ open class EditContactActivity : ContactActivity() {
         private const val INTENT_TAKE_PHOTO = 1
         private const val INTENT_CHOOSE_PHOTO = 2
         private const val INTENT_CROP_PHOTO = 3
+        private const val CROPPED_PHOTO_SIZE = 512
         private const val STATE_PHOTO = "edit_contact_pending_photo"
         private const val PHOTO_RESULT_CODE = "result_code"
         private const val PHOTO_RESULT_URI = "result_uri"
@@ -1039,32 +1043,66 @@ open class EditContactActivity : ContactActivity() {
                 if (!retained) staged.delete()
             }
         }) { photo ->
-            if (photo == null) toast(R.string.contacts_photo_retry) else startCropPhotoIntent(request, photo)
+            if (photo == null) {
+                toast(R.string.contacts_photo_retry)
+                return@readPhoto
+            }
+            // The gallery's crop screen may need touch on the Flip 2, so the photo is cut to a centred square here.
+            readPhoto(request, onDiscard = { photo.delete() }, read = {
+                try {
+                    cropPhotoSquare(photo)
+                } finally {
+                    photo.delete()
+                }
+            }) applyPhoto@{ cropped ->
+                if (cropped == null) {
+                    toast(R.string.contacts_photo_retry)
+                    return@applyPhoto
+                }
+                updateContactPhoto(getCachePhotoUri(cropped).toString(), binding.contactPhoto, binding.contactPhotoBottomShadow)
+            }
         }
     }
 
-    private fun startCropPhotoIntent(request: PhotoRequest, input: File) {
-        hideKeyboard()
-        val output = runCatching(::newPhotoCache).getOrElse {
-            input.delete()
-            toast(R.string.contacts_photo_retry)
-            return
-        }
-        val outputUri = getCachePhotoUri(output)
-        pendingPhoto = request.copy(kind = INTENT_CROP_PHOTO, output = output, input = input)
-        Intent("com.android.camera.action.CROP").apply {
-            setDataAndType(getCachePhotoUri(input), "image/*")
-            putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
-            putExtra("outputX", 512)
-            putExtra("outputY", 512)
-            putExtra("aspectX", 1)
-            putExtra("aspectY", 1)
-            putExtra("crop", "true")
-            putExtra("scale", "true")
-            putExtra("scaleUpIfNeeded", "true")
-            clipData = ClipData.newRawUri("Contact photo output", outputUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            launchPhotoIntent(this, INTENT_CROP_PHOTO)
+    // Centred square, turned upright by the camera's EXIF orientation and scaled to 512x512, written to our own cache.
+    private fun cropPhotoSquare(input: File): File? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(input.absolutePath, bounds)
+        val side = minOf(bounds.outWidth, bounds.outHeight)
+        val extent = maxOf(bounds.outWidth, bounds.outHeight)
+        if (side <= 0) return null
+        var sample = 1
+        while (side / (sample * 2) >= CROPPED_PHOTO_SIZE || extent / sample > 4096) sample *= 2
+        val decoded = BitmapFactory.decodeFile(input.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        try {
+            val square = minOf(decoded.width, decoded.height)
+            val rotation = runCatching {
+                when (ExifInterface(input.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            }.getOrDefault(0f)
+            val matrix = Matrix().apply {
+                val scale = CROPPED_PHOTO_SIZE.toFloat() / square
+                postScale(scale, scale)
+                postRotate(rotation)
+            }
+            val cropped = Bitmap.createBitmap(decoded, (decoded.width - square) / 2, (decoded.height - square) / 2,
+                square, square, matrix, true)
+            val output = newPhotoCache()
+            var written = false
+            try {
+                written = output.outputStream().use { cropped.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            } finally {
+                if (cropped !== decoded) cropped.recycle()
+                if (!written) output.delete()
+            }
+            return output.takeIf { written }
+        } finally {
+            decoded.recycle()
         }
     }
 

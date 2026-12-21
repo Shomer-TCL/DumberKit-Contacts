@@ -3,6 +3,9 @@ package com.shomer.contacts.helpers
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.res.ColorStateList
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -97,6 +100,7 @@ private fun coverOtherWindows() {
         root.setTag(R.id.dpad_touch_blocker, true)
         // the dialog's content may still be filled in right after it opens
         root.post { colorFocusedDialogButtons(root) }
+        root.softRightAsBack()
         if (root.context.config.dpadTouchEnabled) {
             return@forEach
         }
@@ -107,6 +111,32 @@ private fun coverOtherWindows() {
             (root.context.getSystemService(Activity.WINDOW_SERVICE) as WindowManager).updateViewLayout(root, params)
         } catch (ignored: Exception) {
         }
+    }
+}
+
+/**
+ * Library dialogs (the Commons file picker for import, export and backups) don't go through installOwnedDpadDialog:
+ * a right soft key nobody else used presses Back there, on its release, like in the app's own dialogs.
+ */
+private fun View.softRightAsBack() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    var downTime = -1L
+    addOnUnhandledKeyEventListener { view, event ->
+        if (event.keyCode != KeyEvent.KEYCODE_SOFT_RIGHT) return@addOnUnhandledKeyEventListener false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) downTime = if (event.isCanceled) -1L else event.downTime
+            KeyEvent.ACTION_UP -> {
+                val pressed = downTime == event.downTime && !event.isCanceled && view.hasWindowFocus()
+                downTime = -1L
+                if (pressed) view.post {
+                    if (!view.isAttachedToWindow || !view.hasWindowFocus()) return@post
+                    val now = SystemClock.uptimeMillis()
+                    view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+                    view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+                }
+            }
+        }
+        true
     }
 }
 
