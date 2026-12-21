@@ -40,6 +40,7 @@ import com.shomer.contacts.helpers.toT9
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Future
@@ -59,6 +60,11 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     companion object {
         private val searches = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
             ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+
+        // T9 digits of each shown name and its words, worked out once instead of on every key; emptied on each load
+        private class T9Name(val full: String, val words: List<String>)
+        private val t9Names = ConcurrentHashMap<String, T9Name>()
+        private fun t9Name(name: String) = t9Names.getOrPut(name) { name.toT9().let { T9Name(it, it.split('0')) } }
     }
 
     fun whenSearchReady(action: () -> Unit): Boolean {
@@ -251,6 +257,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
             is ContactsFragment -> setupContactsAdapter(contacts, activeSearch == null)
         }
         contactsIgnoringSearch = contacts
+        t9Names.clear()
         activeSearch?.let(::applySearch)
     }
 
@@ -368,9 +375,9 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                         val name = it.getNameToDisplay()
                         val properName = getProperText(name, shouldNormalize)
                         val directMatch = name.contains(fixedText, true)
-                        val t9 = if (t9Query != null) name.toT9() else ""
-                        val t9Prefix = t9Query != null && t9.startsWith(t9Query)
-                        val t9Match = t9Prefix || t9Query != null && t9.split('0').any { it.startsWith(t9Query) }
+                        val t9 = if (t9Query != null) t9Name(name) else null
+                        val t9Prefix = t9Query != null && t9 != null && t9.full.startsWith(t9Query)
+                        val t9Match = t9Prefix || t9Query != null && t9 != null && t9.words.any { it.startsWith(t9Query) }
                         val matches = properName.contains(fixedText, true) || t9Match ||
                             getProperText(it.nickname, shouldNormalize).contains(fixedText, true) ||
                             (phoneQuery != null && it.phoneNumbers.any { it.normalizedNumber.contains(phoneQuery, true) }) ||
@@ -383,7 +390,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                             it.websites.any { it.contains(fixedText, true) }
                         if (matches) {
                             val priority = properName.startsWith(fixedText, true) || directMatch ||
-                                t9Prefix || t9Query == null && name.toT9().startsWith(fixedText)
+                                t9Prefix || t9Query == null && t9Name(name).full.startsWith(fixedText)
                             (if (priority) preferred else other).add(it)
                         }
                     }
