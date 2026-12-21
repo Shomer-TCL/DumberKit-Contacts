@@ -131,6 +131,16 @@ the colors, end with **Cancel** / **Save** rows instead of icons in the top bar.
 - Install identity: `com.shomer.contacts` on API 26+; local debug builds use `com.shomer.contacts.debug`. No app-specific `privapp-permissions` XML entry, platform signing, or default role is required for normal Contacts use.
 - Leave the Android Contacts Provider available (`com.android.contacts` authority). Public contacts and applicable account choices depend on that provider and the app's ordinary runtime Contacts grants. Private app-local storage is separate. Keep the Android document picker available for vCard import/export and backup destination selection; Android 13+ requires notification permission for background backup notices.
 - For dialing, keep a working Android dialer available. Contacts hands off to it for preview; the dialer owns call placement. Only the optional private-contact companion feature requires a matching same-signed Shomer Phone and Contacts permission; it stays off unless explicitly enabled. Use the matching production or debug package for both apps as appropriate. No privapp allowlist or signature bypass substitutes for the companion checks.
+- Stock Contacts app: the AOSP app (`Contacts`, `com.android.contacts`) answers the same `VIEW`, `INSERT`, `EDIT`,
+  `INSERT_OR_EDIT`, `PICK` and `QUICK_CONTACT` intents, so with both installed Android asks which one to use on
+  every hand-off from Phone or Messages. Leave it out of the image: drop `Contacts` from `PRODUCT_PACKAGES`, or add
+  `overrides: ["Contacts"]` to the module that installs the `com.shomer.contacts` APK (use the stock module's name on
+  the target build if it differs). Remove only the app: the Contacts Provider (`ContactsProvider`,
+  `com.android.providers.contacts`) must stay.
+- Contact photos: no crop app is needed. The photo is cut to a square inside the app (the gallery's crop screen needs
+  touch). The ROM needs an app that answers `MediaStore.ACTION_IMAGE_CAPTURE` to take a photo, and one that answers
+  `ACTION_GET_CONTENT` for `image/*` (Android's document picker) or `ACTION_PICK` for `image/*` (a gallery) to choose one.
+  Without them the app shows a "no app found" message for the photo and the rest of Contacts works.
 - Test account visibility/editability, picker/backup behavior and D-pad navigation on the target ROM before a release.
 
 ## Build
