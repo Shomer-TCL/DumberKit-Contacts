@@ -51,6 +51,17 @@ def wait_until(what, condition, seconds=30):
         if condition(nodes):
             return nodes
         time.sleep(0.4)
+    try:
+        print("resumed:", [line.strip() for line in shell("dumpsys", "activity", "activities").splitlines()
+                           if "ResumedActivity" in line][:2])
+        shell("rm", "-f", DUMP_PATH)
+        print(shell("uiautomator", "dump", DUMP_PATH))
+        for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node"):
+            if node.get("text") or node.get("resource-id"):
+                print("screen:", node.get("package", ""), node.get("resource-id", "").rsplit("/", 1)[-1],
+                      node.get("class", "").rsplit(".", 1)[-1], repr(node.get("text", "")[:60]))
+    except Exception as error:
+        print("screen not readable:", error)
     raise AssertionError(f"Timed out waiting for {what}")
 
 
@@ -62,6 +73,15 @@ def launcher():
     components = [line.strip() for line in found.splitlines() if line.strip().startswith(PACKAGE + "/")]
     assert components, "No launcher activity for " + PACKAGE + ":\n" + found
     start("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", components[-1])
+
+
+def hide_soft_keyboard():
+    # TCL flip phones type on a hardware keypad and have no on-screen keyboard. The emulator's
+    # soft keyboard takes most of a small screen and pushes the lower fields out of the dump.
+    shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+    for ime in shell("ime", "list", "-s").split():
+        shell("ime", "disable", ime)
+    print("enabled input methods after disable:", shell("ime", "list", "-s") or "none", flush=True)
 
 
 def assert_installed():
@@ -78,6 +98,7 @@ def has_text(nodes, expected):
 
 def main():
     assert_installed()
+    hide_soft_keyboard()
     launcher()
     before = wait_until("Contacts list", lambda ui: resource(ui, "main_title"))
     assert not has_text(before, NAME), "Synthetic contact unexpectedly exists before the test"
