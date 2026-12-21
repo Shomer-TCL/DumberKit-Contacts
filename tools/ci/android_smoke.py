@@ -118,7 +118,31 @@ def main():
     assert bounds, "Save action is not visible"
     left, top, right, bottom = map(int, bounds.groups())
     assert left < right and top < bottom
-    shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+    x, y = (left + right) // 2, (top + bottom) // 2
+    shell("input", "tap", str(x), str(y))
+    try:
+        wait_until("the edit popup to close after tapping Save", lambda ui: not save_item(ui), seconds=6)
+    except AssertionError:
+        # The flip phone is driven by its keypad; when the tap leaves the popup open,
+        # move the highlight onto Save with the D-pad and press OK.
+        def save_highlighted(ui):
+            for node in ui:
+                if node.get("focused") == "true" or node.get("selected") == "true":
+                    m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+                    if m:
+                        l, t, r, b = map(int, m.groups())
+                        # The row around Save, not the whole list (which also holds focus).
+                        if l <= x <= r and t <= y <= b and b - t <= 3 * (bottom - top):
+                            return True
+            return False
+        for _ in range(8):
+            key("DPAD_DOWN")
+            time.sleep(0.5)
+            if save_highlighted(snapshot()):
+                break
+        else:
+            raise AssertionError("D-pad never highlighted Save in the edit popup")
+        key("DPAD_CENTER")
     wait_until("synthetic contact in list after Save", lambda ui: has_text(ui, NAME))
     shell("am", "force-stop", PACKAGE)
     launcher()
