@@ -35,7 +35,7 @@ starts on the **Ab** button in the top bar, one press of ↓ takes you to the fi
 | **#** | Send an SMS to the selected contact |
 | **\*** | Jump to a letter (same as the *Ab* button) |
 | **0–9** | Search: opens the search with that digit; digits match names by T9 (2 = ABC … 9 = WXYZ, 0 = space, Hebrew letters on the Israeli keypad layout) and phone numbers |
-| **Menu** | New contact, sort, filter, dialer, settings, about |
+| **Menu** | New contact, sort, filter, dialer, settings |
 | **Back** | Back to the first contact; pressing it there leaves the app |
 
 ### Finding someone

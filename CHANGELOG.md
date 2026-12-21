@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.2] - 2026-12-03
+### Changed
+- Shomer copy for the TCL Flip 2: package name `com.shomer.contacts`, Shomer colors with a blue accent and a bolder
+  focus frame
+- Digit keys on the contact list start a T9 search; imports go straight into the phone's contacts
+### Fixed
+- The empty fake-version window is also cleared when the screen comes back
+- The preferred phone number is exported the way each vCard version expects
+- The auto-backup alarm is set again when it is missing
+
 ## [1.0.1] - 2026-10-16
 ### Fixed
 - Contacts imported into the phone storage show up right away, not only after reopening the app
