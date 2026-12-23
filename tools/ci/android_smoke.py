@@ -308,9 +308,9 @@ def import_large_vcard_and_scroll_it():
     # The names before them (the first import) come first, so stop only when the screen no longer moves.
     missing = {f"Aab{i:03d}" for i in range(1, LARGE_COUNT + 1)}
     last, still, step = None, 0, 0
-    while missing and still < 8 and step < 220:
+    while missing and still < 8 and step < 450:
         step += 1
-        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 3)
+        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 5)  # fewer than a screenful of rows
         time.sleep(0.2)
         try:
             texts = [node.get("text") for node in snapshot() if node.get("text")]
