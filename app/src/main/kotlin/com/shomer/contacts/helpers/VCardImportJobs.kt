@@ -2,6 +2,7 @@ package com.shomer.contacts.helpers
 
 import android.content.Context
 import android.os.CancellationSignal
+import android.util.Log
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -59,6 +60,11 @@ internal data class ImportStatus(
             ImportPhase.CANNOT_START -> context.getString(R.string.vcard_import_cannot_start, counts)
         }
     }
+}
+
+/** Says where an import failed. Exception messages are left out: they can quote contact data. */
+internal fun logImportFailure(step: String, error: Throwable) {
+    Log.w("VCardImport", "$step: ${error.javaClass.name} at ${error.stackTrace.take(6).joinToString(" < ")}")
 }
 
 /** One confirmed import at a time. The Activity observes it; it does not own it. */
@@ -134,7 +140,8 @@ internal class VCardImportJobs(private val app: App) {
                         }
                     }
                     executor.execute { enqueue(id) }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    logImportFailure("staging", e)
                     finishPreparation(state, ImportPhase.INVALID_FILE)
                     discardStage(id)
                 }
@@ -229,7 +236,8 @@ internal class VCardImportJobs(private val app: App) {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logImportFailure("queue", e)
             false
         }
         // A timeout might still enqueue work. Never discard the file,

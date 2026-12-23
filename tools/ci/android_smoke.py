@@ -149,7 +149,7 @@ def fixture_vcard():
 
 
 def media_uri(path):
-    where = quoted(f"_display_name='{IMPORT_FILE}'")
+    where = quoted(f"_display_name='{os.path.basename(path)}'")
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         found = rows(content("query", "--uri", "content://media/external/file", "--projection", "_id", "--where", where))
@@ -161,46 +161,72 @@ def media_uri(path):
     raise AssertionError("The pushed vCard never appeared in MediaStore")
 
 
-def imported_phone_rows():
-    where = quoted("data1 LIKE '20255510%'")
-    return rows(content("query", "--uri", "content://com.android.contacts/data/phones",
-                        "--projection", "display_name:data1", "--where", where))
+def imported_count(prefix):
+    return len(rows(content("query", "--uri", "content://com.android.contacts/raw_contacts", "--projection", "_id",
+                            "--where", quoted(f"deleted=0 AND display_name LIKE '{prefix}%'"))))
 
 
-def tap_dialog_button(nodes, name="button1"):
-    button, = resource(nodes, name)
-    bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", button.get("bounds", ""))
-    left, top, right, bottom = map(int, bounds.groups())
-    shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+def press_dialog_button(what, name="button1"):
+    # The app ignores touch unless the owner turns it on, so press buttons the way the phone does: D-pad and OK.
+    def focused(ui):
+        return any(node.get("focused") == "true" for node in resource(ui, name))
+
+    for move in (None, "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_DOWN", "DPAD_DOWN", "DPAD_LEFT", "DPAD_LEFT", "DPAD_UP"):
+        if move:
+            key(move)
+            time.sleep(0.5)
+        try:
+            ready = focused(snapshot())
+        except (ET.ParseError, subprocess.SubprocessError):
+            ready = False
+        if ready:
+            key("DPAD_CENTER")
+            return
+    wait_until(f"{what}: D-pad focus on {name}", focused, seconds=2)
+    key("DPAD_CENTER")
 
 
 def shows_imported(nodes):
     return any(node.get("text", "").startswith("Aaa01") for node in nodes)
 
 
-def import_vcard_and_find_it():
-    local = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), IMPORT_FILE)
+def import_vcard(file_name, vcard, prefix, count, seconds):
+    """Import through the app's own dialogs and require that every card was added."""
+    local = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), file_name)
     with open(local, "w", encoding="utf-8", newline="") as out:
-        out.write(fixture_vcard())
-    device_path = "/sdcard/Download/" + IMPORT_FILE
+        out.write(vcard)
+    device_path = "/sdcard/Download/" + file_name
     adb("push", local, device_path)
     uri = media_uri(device_path)
     print("vCard:", uri, flush=True)
-    assert not imported_phone_rows(), "Imported fixture unexpectedly exists before the import"
+    assert imported_count(prefix) == 0, "Imported fixture unexpectedly exists before the import"
     start("-a", "android.intent.action.VIEW", "-d", uri, "-t", "text/x-vcard", "--grant-read-uri-permission",
           "-n", PACKAGE + "/com.shomer.contacts.activities.MainActivity")
-    confirm = wait_until("vCard import confirmation", lambda ui: resource(ui, "button1") and any(
+    wait_until("vCard import confirmation", lambda ui: resource(ui, "button1") and any(
         "Add contacts from this vCard" in node.get("text", "") for node in ui))
-    tap_dialog_button(confirm)
-    deadline = time.monotonic() + 180
-    while len(imported_phone_rows()) < IMPORT_COUNT and time.monotonic() < deadline:
-        time.sleep(2)
-    found = imported_phone_rows()
-    assert len(found) == IMPORT_COUNT, f"Provider holds {len(found)} of {IMPORT_COUNT} imported mobile numbers"
-    done = wait_until("finished import status", lambda ui: resource(ui, "button1") and not any(
-        "Add contacts from this vCard" in node.get("text", "") for node in ui) and any(
-        str(IMPORT_COUNT) in node.get("text", "") for node in ui), seconds=60)
-    print("import status:", [node.get("text") for node in done if node.get("text")], flush=True)
+    press_dialog_button("import confirmation")
+
+    wanted = f"Import finished. {count} added, 0 failed, 0 uncertain, 0 already present."
+    shown = None
+    began = time.monotonic()
+    while time.monotonic() - began < seconds:
+        try:
+            texts = [node.get("text") for node in snapshot() if node.get("text")]
+        except (ET.ParseError, subprocess.SubprocessError):
+            texts = shown
+        if texts != shown:
+            shown = texts
+            print(f"import screen after {time.monotonic() - began:.0f}s:", [text[:160] for text in texts[:12]], flush=True)
+        if any(wanted in text for text in shown or ()):
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(f"Import did not report {wanted!r}; the provider holds {imported_count(prefix)} of {count}")
+    assert imported_count(prefix) == count, f"Provider holds {imported_count(prefix)} of {count} imported contacts"
+
+
+def import_vcard_and_find_it():
+    import_vcard(IMPORT_FILE, fixture_vcard(), "Aaa", IMPORT_COUNT, 180)
 
     # Stored the way the handset stores them: no account, which MediaTek maps to its local account.
     accounts = rows(content("query", "--uri", "content://com.android.contacts/raw_contacts",
@@ -224,7 +250,7 @@ def import_vcard_and_find_it():
                                "--projection", "display_name"))
             assert hit and f"Aaa{i:02d} Imported" in hit[0], (number, hit)
 
-    tap_dialog_button(done)
+    press_dialog_button("import status")
     wait_until("imported contacts in the Contacts list", lambda ui: shows_imported(ui) and not has_text(
         ui, "No contacts found"))
     shell("am", "force-stop", PACKAGE)
@@ -232,6 +258,55 @@ def import_vcard_and_find_it():
     wait_until("imported contacts after process restart", shows_imported)
     print(f"PASS: imported {IMPORT_COUNT} account-less contacts with the MediaTek local account row present; "
           "the Contacts list and Phone/PhoneLookup queries see them", flush=True)
+
+
+# A real phone book: a few hundred cards, mixed number formats, Hebrew and Yiddish names, and old vCard 2.1 cards.
+LARGE_COUNT = 300
+LARGE_FILE = "shomer-ci-large.vcf"
+SURNAMES = ("Klein", "כהן", "Weiss-Gross", "פרידמאן", "O'Neil", "ראָזענבערג")
+
+
+def large_card(i):
+    given, surname = f"Aab{i:03d}", SURNAMES[i % len(SURNAMES)]
+    number = (f"202556{i:04d}", f"+1 (202) 556-{i:04d}", f"202-556-{i:04d}", f"+1202556{i:04d}")[i % 4]
+    if i % 5 == 0:
+        def qp(text):
+            return "".join(f"={byte:02X}" for byte in text.encode("utf-8"))
+        text = ";CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:"
+        lines = ["BEGIN:VCARD", "VERSION:2.1", f"N{text}{qp(surname)};{qp(given)};;;",
+                 f"FN{text}{qp(given + ' ' + surname)}", f"TEL;CELL:{number}"]
+    else:
+        lines = ["BEGIN:VCARD", "VERSION:3.0", f"N:{surname};{given};;;", f"FN:{given} {surname}",
+                 f"TEL;TYPE=CELL:{number}"]
+    return "\r\n".join(lines + ["END:VCARD"]) + "\r\n"
+
+
+def import_large_vcard_and_scroll_it():
+    import_vcard(LARGE_FILE, "".join(large_card(i) for i in range(1, LARGE_COUNT + 1)), "Aab", LARGE_COUNT, 420)
+    for i in range(1, 21):
+        hit = rows(content("query", "--uri", f"content://com.android.contacts/phone_lookup/202556{i:04d}",
+                           "--projection", "display_name"))
+        name = f"Aab{i:03d} {SURNAMES[i % len(SURNAMES)]}"
+        assert hit and name in hit[0], (name, hit)
+    press_dialog_button("large import status")
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    wait_until("the list before scrolling", shows_imported)
+
+    # Walk the whole list with the D-pad: every imported contact must appear as a row.
+    missing = {f"Aab{i:03d}" for i in range(1, LARGE_COUNT + 1)}
+    idle = 0
+    while missing and idle < 12:
+        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 6)
+        time.sleep(0.3)
+        try:
+            seen = {match.group() for node in snapshot() if (match := re.match(r"Aab\d{3}", node.get("text", "")))}
+        except (ET.ParseError, subprocess.SubprocessError):
+            continue
+        idle = 0 if seen & missing else idle + 1
+        missing -= seen
+    assert not missing, f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared: {sorted(missing)[:10]}"
+    print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
 
 
 def main():
@@ -288,6 +363,7 @@ def main():
     wait_until("persisted synthetic contact after process restart", lambda ui: has_text(ui, NAME))
     print("PASS: installed Contacts, saved a synthetic contact, restarted the app and found the saved row", flush=True)
     import_vcard_and_find_it()
+    import_large_vcard_and_scroll_it()
 
 
 if __name__ == "__main__":

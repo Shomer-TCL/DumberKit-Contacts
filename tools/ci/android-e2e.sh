@@ -22,7 +22,8 @@ diagnostics() {
   trap - EXIT
   if [[ $status != 0 ]]; then
     tail -n 100 "$RUNNER_TEMP/emulator.log" >&2 || true
-    timeout 10s adb logcat -d -t 200 AndroidRuntime:E '*:S' >&2 || true
+    timeout 10s adb logcat -d -t 400 AndroidRuntime:E VCardImport:V WM-WorkerWrapper:V WM-SystemJobService:W \
+      ActivityManager:W ContactsProvider:W '*:S' >&2 || true
   fi
   kill "$emulator_pid" 2>/dev/null || true
   exit "$status"

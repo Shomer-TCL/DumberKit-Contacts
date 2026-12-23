@@ -38,7 +38,8 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
             }
             try {
                 setForegroundAsync(foreground).get()
-            } catch (_: java.util.concurrent.ExecutionException) {
+            } catch (e: java.util.concurrent.ExecutionException) {
+                logImportFailure("foreground", e.cause ?: e)
                 // Some OS versions temporarily refuse foreground work in the background.
                 // Retain the private stage and exact checkpoint for bounded retry.
                 if (isStopped || runAttemptCount < 3) return Result.retry()
@@ -58,7 +59,8 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
                     visitStagedVCards(it) { _, _ -> if (isStopped) return Result.retry() }
                         .also { count -> require(count in 1..MAX_VCARD_IMPORT_CONTACTS) }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                logImportFailure("read", e)
                 if (isStopped || Thread.currentThread().isInterrupted) return Result.retry()
                 return finish(status.copy(phase = ImportPhase.INVALID_FILE))
             }
@@ -87,7 +89,8 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
                         jobs.save(status, publish = false)
                         val outcome = try {
                             importer.insert(card, target)
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            logImportFailure("insert", e)
                             ImportOutcome.UNCERTAIN
                         }
                         status = status.copy(checkpoint = status.checkpoint.finish(outcome))
@@ -105,11 +108,13 @@ class VCardImportWorker(context: Context, params: WorkerParameters) : Worker(con
                 offset = end
             }
             return finish(status.copy(phase = ImportPhase.DONE))
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            logImportFailure("checkpoint", e)
             // Do not proceed after a failed checkpoint. A rescheduled worker
             // will resume from the last durable record and skip an uncertain write.
             return Result.retry()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logImportFailure("import", e)
             if (isStopped) return Result.retry()
             return try {
                 finish(status.copy(phase = ImportPhase.CANNOT_START, checkpoint = status.checkpoint.onRestart()))
