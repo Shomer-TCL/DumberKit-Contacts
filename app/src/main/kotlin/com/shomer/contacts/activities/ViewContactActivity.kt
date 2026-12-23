@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.content.Intent
@@ -492,7 +493,7 @@ open class ViewContactActivity : ContactActivity() {
         setupContactDetails()
 
         val displayedContact = contact ?: return
-        ContactsHelper(this).getContactSources { sources ->
+        getContactSourcesWithLocal { sources ->
             runOnUiThread {
                 if (contact !== displayedContact || isFinishing || isDestroyed) return@runOnUiThread
                 contactSources = sources

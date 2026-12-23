@@ -1,5 +1,8 @@
 package com.shomer.contacts.extensions
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
+import com.shomer.contacts.helpers.getSaveableContactSourcesWithLocal
+import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
@@ -12,7 +15,6 @@ import org.fossify.commons.activities.BaseSimpleActivity
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import com.shomer.contacts.dialogs.showDetailTextNumberPicker
 import org.fossify.commons.extensions.getPublicContactSourceSync
-import org.fossify.commons.extensions.getVisibleContactSources
 import org.fossify.commons.extensions.hideKeyboard
 import org.fossify.commons.extensions.launchActivityIntent
 import org.fossify.commons.extensions.launchSendSMSIntent
@@ -48,7 +50,7 @@ fun SimpleActivity.startCallIntent(recipient: String) {
 }
 
 internal fun SimpleActivity.showContactSourcePicker(current: EditorAccount, onSelected: (EditorAccount, String) -> Unit) {
-    ContactsHelper(this).getSaveableContactSources { sources ->
+    getSaveableContactSourcesWithLocal { sources ->
         val labels = sources.groupingBy { it.publicName }.eachCount()
         val choices = sources.map {
             val label = if (labels[it.publicName] == 1) it.publicName else "${it.publicName} (${it.type})"
@@ -160,7 +162,7 @@ fun Activity.editContact(contact: Contact, isMergedDuplicate: Boolean) {
     if (!isMergedDuplicate) {
         editContact(contact)
     } else {
-        ContactsHelper(this).getContactSources { contactSources ->
+        getContactSourcesWithLocal { contactSources ->
             getDuplicateContacts(contact, true) { contacts ->
                 if (contacts.size == 1) {
                     runOnUiThread {
@@ -198,7 +200,7 @@ fun Activity.getDuplicateContacts(contact: Contact, includeCurrent: Boolean, cal
     if (!contact.isPrivate()) {
         // only the contacts with the same name are checked instead of loading all of them, much faster
         ensureBackgroundThread {
-            val displayContactSources = getVisibleContactSources()
+            val displayContactSources = visibleContactSourcesWithLocal()
             findDuplicatesOfContact(contact).filterTo(duplicateContacts) { displayContactSources.contains(it.source) }
             callback(duplicateContacts)
         }
@@ -207,7 +209,7 @@ fun Activity.getDuplicateContacts(contact: Contact, includeCurrent: Boolean, cal
 
     ContactsHelper(this).getDuplicatesOfContact(contact, false) { contacts ->
         ensureBackgroundThread {
-            val displayContactSources = getVisibleContactSources()
+            val displayContactSources = visibleContactSourcesWithLocal()
             contacts.filter { displayContactSources.contains(it.source) }.forEach {
                 val duplicate = ContactsHelper(this).getContactWithId(it.id, it.isPrivate())
                 if (duplicate != null) {

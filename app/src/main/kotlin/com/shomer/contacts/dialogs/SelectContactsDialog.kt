@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
 import android.view.KeyEvent
 import android.view.View
 import androidx.appcompat.app.AlertDialog
@@ -33,7 +34,7 @@ class SelectContactsDialog(
     init {
         var allContacts = ArrayList(initialContacts)
         if (selectContacts == null) {
-            val contactSources = activity.getVisibleContactSources()
+            val contactSources = activity.visibleContactSourcesWithLocal()
             allContacts = allContacts.filter { contactSources.contains(it.source) } as ArrayList<Contact>
 
             if (showOnlyContactsWithNumber) {

@@ -1,5 +1,6 @@
 package com.shomer.contacts.fragments
 
+import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
 import android.content.Context
 import android.content.Intent
 import android.util.AttributeSet
@@ -192,7 +193,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         val filtered = when (this) {
             is GroupsFragment -> contacts
             is FavoritesFragment -> {
-                val contactSources = (visibleSources ?: activity!!.getVisibleContactSources()).toHashSet()
+                val contactSources = (visibleSources ?: activity!!.visibleContactSourcesWithLocal()).toHashSet()
                 val favouriteContacts = contacts
                     .filter { it.starred == 1 && contactSources.contains(it.source) }
 
@@ -204,7 +205,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
             }
 
             else -> {
-                val contactSources = (visibleSources ?: activity!!.getVisibleContactSources()).toHashSet()
+                val contactSources = (visibleSources ?: activity!!.visibleContactSourcesWithLocal()).toHashSet()
                 contacts.filter { contactSources.contains(it.source) }
             }
         }

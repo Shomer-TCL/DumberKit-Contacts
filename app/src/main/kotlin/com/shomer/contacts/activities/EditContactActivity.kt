@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.getVisibleContacts
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -2457,7 +2458,7 @@ open class EditContactActivity : ContactActivity() {
     private fun setupAutoComplete(nameTextViews: List<MyAutoCompleteTextView>) {
         cancelNameAutocomplete()
         val load = ++nameAutocompleteBinding
-        ContactsHelper(this).getContacts { contacts ->
+        getVisibleContacts { contacts ->
             runOnUiThread {
                 if (isFinishing || isDestroyed || nameAutocompleteBinding != load) return@runOnUiThread
                 for (view in nameTextViews) {

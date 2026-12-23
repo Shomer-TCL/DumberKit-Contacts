@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
@@ -48,7 +49,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                 selectBackupFolder()
             }
 
-            ContactsHelper(activity).getContactSources { sources ->
+            activity.getContactSourcesWithLocal { sources ->
                 contactSources = sources
                 isContactSourcesReady = true
                 processDataIfReady(this)

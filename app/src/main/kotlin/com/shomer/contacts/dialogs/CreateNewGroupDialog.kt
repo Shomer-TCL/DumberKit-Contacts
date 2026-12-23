@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import android.view.View
 import androidx.appcompat.app.AlertDialog
@@ -50,7 +51,7 @@ class CreateNewGroupDialog(val activity: BaseSimpleActivity, val callback: (newG
                         val positive = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
                         positive.isEnabled = false
                         val contactSources = ArrayList<ContactSource>()
-                        ContactsHelper(activity).getContactSources {
+                        activity.getContactSourcesWithLocal {
                             it.mapTo(contactSources) { ContactSource(it.name, it.type, it.publicName) }
 
                             val items = ArrayList<RadioItem>()

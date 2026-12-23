@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import androidx.appcompat.app.AlertDialog
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.FilterContactSourcesAdapter
@@ -25,7 +26,7 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
     private var dismissed = false
 
     init {
-        ContactsHelper(activity).getContactSources { available ->
+        activity.getContactSourcesWithLocal { available ->
             val snapshot = available.map { it.copy() }
             activity.runOnUiThread {
                 if (!dismissed && !activity.isFinishing && !activity.isDestroyed && adapter == null) {

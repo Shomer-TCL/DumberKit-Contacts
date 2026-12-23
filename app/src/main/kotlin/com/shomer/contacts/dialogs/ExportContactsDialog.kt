@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
@@ -45,7 +46,7 @@ class ExportContactsDialog(
                 }
             }
 
-            ContactsHelper(activity).getContactSources { contactSources ->
+            activity.getContactSourcesWithLocal { contactSources ->
                 activity.runOnUiThread {
                     if (closed || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     contactSources.mapTo(this@ExportContactsDialog.contactSources) { it.copy() }

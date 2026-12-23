@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.getVisibleContacts
 import android.app.Activity
 import android.content.Intent
 import android.media.RingtoneManager
@@ -239,7 +240,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             val navigation = groupNavigation
             val initial = !wasInit
             val groupId = group.id
-            ContactsHelper(this).getContacts { contacts ->
+            getVisibleContacts { contacts ->
                 val all = ArrayList(contacts)
                 val members = all.filterTo(ArrayList()) { entry -> entry.groups.any { it.id == groupId } }
                 runOnUiThread publish@{
@@ -280,7 +281,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             if (!isFinishing && !isDestroyed) toast(R.string.contacts_load_timed_out)
         }
         ensureBackgroundThread {
-            ContactsHelper(this).getContacts { contacts ->
+            getVisibleContacts { contacts ->
                 val fresh = contacts.filterTo(ArrayList()) { person -> person.groups.any { it.id == id } }
                 val actual = groupProof(id, fresh)
                 runOnUiThread {

@@ -1,5 +1,7 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.getVisibleContacts
+import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
 import com.google.android.material.snackbar.Snackbar
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -393,8 +395,8 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
         ensureBackgroundThread {
             try {
-                val sources = getVisibleContactSources()
-                ContactsHelper(this).getContacts { result ->
+                val sources = visibleContactSourcesWithLocal()
+                getVisibleContacts { result ->
                     val contacts = result.filterTo(ArrayList()) { contact ->
                         ContactPickerPolicy.canShow(picker, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
                     }
