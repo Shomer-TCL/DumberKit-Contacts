@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.View
 import android.widget.Toast
+import com.shomer.contacts.helpers.getAllContactsWithLocal
 import org.fossify.commons.dialogs.FilePickerDialog
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
 import org.fossify.commons.extensions.*
@@ -575,7 +576,7 @@ class SettingsActivity : SimpleActivity() {
     private fun exportContactsTo(approved: Set<String>, filename: String, folder: File? = null, tree: Uri? = null) {
         if (approved.isEmpty()) return
         val app = applicationContext
-        ContactsHelper(app).getContacts(true, false, hashSetOf()) { contacts ->
+        app.getAllContactsWithLocal { contacts ->
             ensureBackgroundThread {
                 var parts = emptyList<BackupPart>()
                 val outcome = runCatching {

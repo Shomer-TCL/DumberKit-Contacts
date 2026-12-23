@@ -1,11 +1,11 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getAllContactsWithLocal
 import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.models.contacts.ContactSource
@@ -55,7 +55,7 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                 processDataIfReady(this)
             }
 
-            ContactsHelper(activity).getContacts(getAll = true) { receivedContacts ->
+            activity.getAllContactsWithLocal { receivedContacts ->
                 contacts = receivedContacts
                 isContactsReady = true
                 processDataIfReady(this)

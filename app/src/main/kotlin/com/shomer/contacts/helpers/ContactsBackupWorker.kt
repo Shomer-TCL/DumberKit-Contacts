@@ -17,7 +17,6 @@ import org.fossify.commons.extensions.hasPermission
 import org.fossify.commons.extensions.hasProperStoredFirstParentUri
 import org.fossify.commons.helpers.isRPlus
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.PERMISSION_READ_CONTACTS
 import org.fossify.commons.models.contacts.Contact
 import org.joda.time.DateTime
@@ -87,7 +86,7 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
     private suspend fun collectContacts(app: Context): ArrayList<Contact> =
         suspendCancellableCoroutine { continuation ->
             val delivered = AtomicBoolean(false)
-            ContactsHelper(app).getContacts(true, false, hashSetOf()) { contacts ->
+            app.getAllContactsWithLocal { contacts ->
                 if (delivered.compareAndSet(false, true) && continuation.isActive) {
                     continuation.resume(ArrayList(contacts))
                 }

@@ -1,5 +1,6 @@
 package com.shomer.contacts.dialogs
 
+import com.shomer.contacts.helpers.getAllContactsWithLocal
 import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import androidx.appcompat.app.AlertDialog
 import com.shomer.contacts.activities.SimpleActivity
@@ -12,7 +13,6 @@ import com.shomer.contacts.helpers.ExportAccounts
 import com.shomer.contacts.helpers.focusItem
 import org.fossify.commons.extensions.getAlertDialogBuilder
 import org.fossify.commons.extensions.setupDialogStuff
-import org.fossify.commons.helpers.ContactsHelper
 import org.fossify.commons.helpers.SMT_PRIVATE
 import org.fossify.commons.models.contacts.ContactSource
 
@@ -35,7 +35,7 @@ class FilterContactSourcesDialog(val activity: SimpleActivity, private val callb
             }
         }
 
-        ContactsHelper(activity).getContacts(getAll = true) { contacts ->
+        activity.getAllContactsWithLocal { contacts ->
             val completedCounts = contacts.groupingBy { if (it.isPrivate()) SMT_PRIVATE else it.source }.eachCount()
             activity.runOnUiThread {
                 if (!dismissed && !activity.isFinishing && !activity.isDestroyed) {

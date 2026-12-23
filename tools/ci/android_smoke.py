@@ -256,6 +256,17 @@ def import_vcard_and_find_it():
     shell("am", "force-stop", PACKAGE)
     launcher()
     wait_until("imported contacts after process restart", shows_imported)
+    # The app itself must hold the numbers, not only the names: find one card by its second number.
+    wanted = fixture_numbers(36)[1][1]
+    for typed in range(1, len(wanted) + 1):
+        key(wanted[typed - 1])
+        wait_until(f"{wanted[:typed]} in the search field", lambda ui: any(
+            node.get("text") == wanted[:typed] for node in resource(ui, "main_search_input")))
+    wait_until("the one imported contact with the typed number", lambda ui: {
+        match.group() for node in resource(ui, "item_contact_name")
+        if (match := re.match(r"Aa[ab]\d+", node.get("text", "")))} == {"Aaa36"})
+    print("PASS: the Contacts list finds an imported contact by its number", flush=True)
+    shell("am", "force-stop", PACKAGE)
     print(f"PASS: imported {IMPORT_COUNT} account-less contacts with the MediaTek local account row present; "
           "the Contacts list and Phone/PhoneLookup queries see them", flush=True)
 
