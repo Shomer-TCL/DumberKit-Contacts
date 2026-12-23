@@ -40,6 +40,8 @@ class App : FossifyApp() {
 
     override fun onCreate() {
         super.onCreate()
+        // every activity, Commons' too: TCL's MenuBar never shows
+        com.shomer.contacts.helpers.TclMenuBar.install(this)
         VCardImportJobs.get(this).recover()
         useRedIconByDefault()
         useSystemThemeByDefault()

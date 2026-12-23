@@ -1,6 +1,9 @@
 <resources>
 
-    <style name="AppTheme" parent="AppTheme.Base" />
+    <style name="AppTheme" parent="AppTheme.Base">
+        <!-- TCL's MenuBar takes this as its background: see-through if one ever survives -->
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 
     <style name="roundedImageView">
         <item name="cornerFamily">rounded</item>

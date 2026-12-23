@@ -17,6 +17,8 @@ open class SimpleActivity : BaseSimpleActivity() {
     private val okHold = OkHold()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // before the content: Android 8 and 9 have no pre-create callback
+        com.shomer.contacts.helpers.TclMenuBar.beforeContent(this)
         super.onCreate(savedInstanceState)
         window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (old !== new) okHold.disarm()
