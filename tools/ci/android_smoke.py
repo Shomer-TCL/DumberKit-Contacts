@@ -294,18 +294,24 @@ def import_large_vcard_and_scroll_it():
     wait_until("the list before scrolling", shows_imported)
 
     # Walk the whole list with the D-pad: every imported contact must appear as a row.
+    # The names before them (the first import) come first, so stop only when the screen no longer moves.
     missing = {f"Aab{i:03d}" for i in range(1, LARGE_COUNT + 1)}
-    idle = 0
-    while missing and idle < 12:
-        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 6)
-        time.sleep(0.3)
+    last, still, step = None, 0, 0
+    while missing and still < 8 and step < 220:
+        step += 1
+        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 3)
+        time.sleep(0.2)
         try:
-            seen = {match.group() for node in snapshot() if (match := re.match(r"Aab\d{3}", node.get("text", "")))}
+            texts = [node.get("text") for node in snapshot() if node.get("text")]
         except (ET.ParseError, subprocess.SubprocessError):
             continue
-        idle = 0 if seen & missing else idle + 1
-        missing -= seen
-    assert not missing, f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared: {sorted(missing)[:10]}"
+        still = still + 1 if texts == last else 0
+        last = texts
+        missing -= {match.group() for text in texts if (match := re.match(r"Aab\d{3}", text))}
+        if step % 20 == 1:
+            print(f"scroll step {step}: {LARGE_COUNT - len(missing)} of {LARGE_COUNT} seen; on screen:", texts[:8], flush=True)
+    assert not missing, (f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
+                         f"{sorted(missing)[:10]}; on screen: {last}")
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
 
 
