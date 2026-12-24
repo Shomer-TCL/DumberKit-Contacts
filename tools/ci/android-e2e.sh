@@ -57,4 +57,10 @@ shopt -s nullglob
 apks=(app/build/outputs/apk/foss/debug/*.apk)
 (( ${#apks[@]} == 1 ))
 adb install -g "${apks[0]}"
-python3 tools/ci/android_smoke.py
+# both checks always run, whatever the first one says
+failed=0
+python3 tools/ci/android_smoke.py || failed=1
+adb shell wm size 240x320; adb shell wm density 120
+bash tools/ci/caller/build.sh "$RUNNER_TEMP/caller.apk"
+python3 tools/ci/copies_check.py "${apks[0]}" "$RUNNER_TEMP/caller.apk" || failed=1
+exit "$failed"

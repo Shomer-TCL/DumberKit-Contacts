@@ -220,8 +220,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
         super.onResume()
         if (storedShowTabs != config.showTabs) {
             config.lastUsedViewPagerPage = 0
-            finish()
+            // first the new list, then the end of this one: it stays in this task and part of this visit (OneCopy)
             startActivity(intent)
+            finish()
             return
         }
 

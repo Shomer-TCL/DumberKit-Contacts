@@ -202,6 +202,8 @@ open class EditContactActivity : ContactActivity() {
     private var sourceRevision = 0
     private var originalGroupIds = emptySet<Long?>()
     private var baselineContact: Contact? = null
+    /** The form as it was first shown, with what another app put in it. */
+    private var shownForm: List<Any?>? = null
     protected open val externalContactEntry = false
     private val loadGeneration = ContactLoadGeneration()
     private var highlightLastPhoneNumber = false
@@ -600,6 +602,7 @@ open class EditContactActivity : ContactActivity() {
         applyDpadHighlights()
         // after the rest of the setup, which clears the focus while hiding the keyboard
         binding.contactHolder.post { focusFirstName() }
+        shownForm = form()
         restorePhotoRequest(loaded)
     }
 
@@ -934,6 +937,18 @@ open class EditContactActivity : ContactActivity() {
                 finish()
             }
         }
+    }
+
+    private fun form(): List<Any?> {
+        val draft = fillContactValues()
+        return listOf(draft.copy(groups = ArrayList(draft.groups)), draft.source, draft.ringtone, draft.groups.map { it.id }.toSet(), editorAccount)
+    }
+
+    /** Something was written here that closing this form would lose; what another app put in it doesn't count. */
+    internal fun hasUnsavedInput(): Boolean {
+        if (saveGate.active || deleteGate.active || pendingPhoto != null) return true
+        val shown = shownForm ?: return false
+        return contact != null && form() != shown
     }
 
     private fun hasContactChanged(): Boolean {

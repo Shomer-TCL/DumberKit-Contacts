@@ -4,4 +4,6 @@
     <string name="contacts_confirm_copy_only">This contact has a photo or account details that cannot be moved completely. Save a copy to the selected account and keep the original? Groups will not be copied.</string>
     <string name="contacts_discard_edits">Discard edits</string>
     <string name="contacts_open_dial_preview">Open the dialer for %1$s?</string>
+    <string name="unsaved_contact_waiting">You have a contact that is not saved yet. Go back to it?</string>
+    <string name="unsaved_contact_go_back">Go back</string>
 </resources>

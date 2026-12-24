@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 APK, CALLER, LOOK = sys.argv[1], sys.argv[2], sys.argv[3:] == ["look"]
 SHOTS = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "copies")
@@ -109,9 +110,13 @@ def base(name):
     return name.replace("External", "")
 
 
-def run(steps, picture):
+def fresh():
     sh(f"input keyevent HOME; am force-stop {PKG}; am force-stop test.caller")
     time.sleep(0.4)
+
+
+def run(steps, picture):
+    fresh()
     for step in steps:
         enter(step)
     end = tasks()
@@ -124,7 +129,13 @@ def run(steps, picture):
         path.append(now.split(".")[-1])
         sh("input keyevent BACK")
         time.sleep(0.8)
-    word = "COPY-IN-ONE-LIST" if in_a_task else "COPY-ELSEWHERE" if len(set(screens)) < len(screens) else "ok"
+    # After the last Back: the app it was opened from, or the home screen. The add form comes filled in by the other app and
+    # asks before it closes; Back on that question means "stay", so there it never gets out.
+    asked = path and base(path[-1]) == "EditContactActivity"
+    last = [step for step in steps if not step.startswith("+")][-1]
+    home = asked or ("test.caller/" in now) == (last not in ("icon", "open"))
+    word = ("COPY-IN-ONE-LIST" if in_a_task else "COPY-ELSEWHERE" if len(set(screens)) < len(screens) else
+            "TWO-LISTS" if len(end) > 1 else "ok" if LOOK or home else f"BACK-LED-TO {now}")
     print(f"{word}: {' > '.join(steps)} | {end} | {len(path)} Back: {' > '.join(path)}", flush=True)
     return word
 
@@ -139,5 +150,151 @@ for order in orders:
         print(f"FAILED: {order}: {error}", flush=True)
     told[word] = told.get(word, 0) + 1
 print("TOTAL", len(orders), told, flush=True)
-if not LOOK:
-    assert set(told) == {"ok"}, told
+if LOOK:
+    sys.exit()
+
+
+def screen():
+    """What is on the screen: all texts, and those in the focused view."""
+    for _ in range(8):
+        try:
+            sh("rm -f /data/local/tmp/copies.xml; uiautomator dump /data/local/tmp/copies.xml")
+            tree = ET.fromstring(sh("cat /data/local/tmp/copies.xml"))
+            break
+        except (ET.ParseError, AssertionError):
+            time.sleep(0.5)
+    focused = [n for n in tree.iter("node") if n.get("focused") == "true"]
+    return ([n.get("text") for n in tree.iter("node") if n.get("text")],
+            [n.get("text") for f in focused for n in f.iter("node") if n.get("text")] if focused and focused[0].get("scrollable") != "true" else [])
+
+
+def press(name):
+    sh("input keyevent " + name)
+    time.sleep(1)
+
+
+def wait_for(what, there=True):
+    for _ in range(10):
+        texts = screen()[0]
+        if any(what in text for text in texts) == there:
+            return
+        time.sleep(0.7)
+    raise AssertionError(f"{what!r} {'not ' if there else 'still '}on the screen: {texts}")
+
+
+def walk_to(what, *keys):
+    seen = []
+    for name in (*keys, None):
+        seen.append(screen()[1])
+        if any(what.lower() == text.lower() for text in seen[-1]):
+            return
+        if name:
+            sh("input keyevent " + name)
+            time.sleep(0.4)
+    raise AssertionError(f"{what!r} never had the focus: {seen}")
+
+
+def told_the_caller():
+    time.sleep(1.5)
+    return re.findall(r"RESULT (\S+) (\S+)", sh("logcat -d -s Caller:I"))
+
+
+def only(*names):
+    assert [[base(s) for s in task if s != "caller"] for task in tasks()] == [list(names)], tasks()
+
+
+QUESTION = "not saved yet"
+ADD_FOR_RESULT = WAYS["add"] + " --ez result true"
+
+
+def write(name, way="add"):
+    enter(way)
+    sh("input text " + name)
+    wait_for(name)
+
+
+def half_written():
+    write("Zelda")
+    enter("icon")
+    wait_for(QUESTION)
+    shot("unsaved-question")
+    walk_to("Go back", "DPAD_RIGHT", "DPAD_DOWN")
+    press("DPAD_CENTER")
+    wait_for("Zelda")
+    shot("unsaved-back")
+    only("EditContactActivity")
+    # the same from another app, and Back is "go back" too
+    enter("view")
+    wait_for(QUESTION)
+    press("BACK")
+    wait_for("Zelda")
+    only("EditContactActivity")
+    # a second new contact, which another app waits for: that app gets a plain "canceled"
+    sh("logcat -c")
+    WAYS["add-result"] = ADD_FOR_RESULT
+    enter("add-result")
+    wait_for(QUESTION)
+    press("DPAD_CENTER")
+    wait_for("Zelda")
+    only("EditContactActivity")
+    enter("view")
+    wait_for(QUESTION)
+    walk_to("Discard edits", "DPAD_LEFT", "DPAD_UP", "DPAD_DOWN", "DPAD_RIGHT", "DPAD_DOWN")
+    press("DPAD_CENTER")
+    wait_for("Aaron")
+    only("ViewContactActivity")
+    # gone for good: not asked again
+    enter("icon")
+    time.sleep(1)
+    wait_for(QUESTION, there=False)
+    only("MainActivity")
+
+
+def untouched_form():
+    enter("add")
+    enter("icon")
+    wait_for(QUESTION, there=False)
+    only("MainActivity")
+
+
+def saved_for_the_caller():
+    sh("logcat -c")
+    WAYS["add-result"] = ADD_FOR_RESULT
+    write("Yocheved", "add-result")
+    walk_to("Save", *["DPAD_DOWN"] * 25)
+    press("DPAD_CENTER")
+    assert [r for r, _ in told_the_caller()] == ["-1"], told_the_caller()
+    assert "Yocheved" in sh("content query --uri content://com.android.contacts/contacts --projection display_name")
+
+
+def picked():
+    sh("logcat -c")
+    enter("pick")
+    walk_to("Aaron", *["DPAD_DOWN"] * 6)
+    press("DPAD_CENTER")
+    got = told_the_caller()
+    assert len(got) == 1 and got[0][0] == "-1" and got[0][1].startswith("content://"), got
+    assert top().startswith("test.caller/"), top()
+
+
+def pick_interrupted():
+    sh("logcat -c")
+    enter("pick")
+    enter("icon")
+    only("MainActivity")
+    sh("am start -W -f 0x10000000 -n test.caller/.Caller")
+    got = told_the_caller()
+    assert [r for r, _ in got] == ["0"], got
+
+
+failed = {word: n for word, n in told.items() if word != "ok"}
+for check in (half_written, untouched_form, saved_for_the_caller, picked, pick_interrupted):
+    fresh()
+    try:
+        check()
+        print("ok:", check.__name__, flush=True)
+    except (subprocess.SubprocessError, AssertionError, AttributeError) as error:
+        failed[check.__name__] = str(error)
+        shot("failed-" + check.__name__)
+        print(f"FAILED: {check.__name__}: {error}\n  {tasks()}", flush=True)
+assert not failed, failed
