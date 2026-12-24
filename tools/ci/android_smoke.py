@@ -150,16 +150,25 @@ def fixture_vcard():
 
 
 def media_uri(path):
+    """Ask for this one file by name: the scan broadcast waits in line behind the scan of the whole storage,
+    which on the emulator can stay unfinished from the start of the phone to the end of the test."""
     where = quoted(f"_display_name='{os.path.basename(path)}'")
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
+    real = path.replace("/sdcard/", "/storage/emulated/0/")
+    answers = []
+    for attempt in range(20):
         found = rows(content("query", "--uri", "content://media/external/file", "--projection", "_id", "--where", where))
         if found:
             media_id = re.search(r"_id=(\d+)", found[-1]).group(1)
             return "content://media/external/file/" + media_id
-        shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + path)
-        time.sleep(2)
-    raise AssertionError("The pushed vCard never appeared in MediaStore")
+        # A scan that hangs must not hang the test, so each one gets ten seconds; then the row is added by hand.
+        if attempt < 3:
+            ask = ("call", "--uri", "content://media", "--method", "scan_file", "--arg", real)
+        else:
+            ask = ("insert", "--uri", "content://media/external/file", "--bind", "_data:s:" + real,
+                   "--bind", "mime_type:s:text/x-vcard")
+        answers.append(shell("timeout", "10", "content", *ask, "2>&1", "||", "true").strip()[-300:])
+        time.sleep(1)
+    raise AssertionError(f"The pushed vCard never appeared in MediaStore: {answers}")
 
 
 def imported_count(prefix):
@@ -189,6 +198,28 @@ def press_dialog_button(what, name="button1"):
 
 def shows_imported(nodes):
     return any(node.get("text", "").startswith("Aaa01") for node in nodes)
+
+
+def read_notification(title, text):
+    """On 240x320 the shade opens with only icons at the bottom: go down until the words themselves are on the screen."""
+    def height(part):
+        for node in steady_snapshot():
+            if part in node.get("text", ""):
+                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "[0,0][0,0]")))
+                return min(bottom, 320) - top if right > left else 0
+        return 0
+
+    for step in range(14):
+        if height(title) >= 10 and height(text) >= 10:
+            print("notification can be read after", step, "steps (8 key presses, then swipes)", flush=True)
+            return
+        if step < 8:
+            key("DPAD_DOWN")
+        else:
+            shell("input", "swipe", "120", "240", "120", "120", "400")
+        time.sleep(1)
+    screenshot("failed-notification")
+    raise AssertionError("The notification's words never came on the screen")
 
 
 def import_vcard(file_name, vcard, prefix, count, seconds):
@@ -653,6 +684,7 @@ def automatic_backup_saves_everything():
     assert "Contacts backup failed" in told, "The failed backup was not told"
     shell("cmd", "statusbar", "expand-notifications")
     time.sleep(2)
+    read_notification("Contacts backup failed", "Your contacts were not saved")
     screenshot("failed-notification")
     shell("cmd", "statusbar", "collapse")
     open_app_settings()
