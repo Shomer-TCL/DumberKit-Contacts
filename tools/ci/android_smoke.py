@@ -560,7 +560,7 @@ def kept_intents():
             if "PendingIntentRecord" in line and PACKAGE in line and "broadcastIntent" in line]
 
 
-def evidence():
+def evidence(picture="failed"):
     """Everything needed to tell why, in one run."""
     def lines(what, output, keep=lambda line: True, limit=120):
         found = [line.rstrip() for line in output.splitlines() if keep(line)]
@@ -577,7 +577,7 @@ def evidence():
         "files": lambda: lines("files", shell("ls", "-lR", "/sdcard/Download"), limit=40),
         "screen": lambda: lines("screen", "\n".join(str({k: node.get(k) for k in (
             "resource-id", "text", "focused", "checked", "bounds")}) for node in snapshot())),
-        "picture": lambda: screenshot("failed"),
+        "picture": lambda: screenshot(picture),
     }.items():
         try:
             collect()
@@ -678,14 +678,36 @@ def restore_the_backup(everything, count):
     adb("wait-for-device")
     assert shell("id", "-u") == "2000", shell("id")
 
+    run_each(lambda: restore_from_settings(count, numbers), lambda: restore_from_another_app(everything, count, numbers))
+
+
+def run_each(*parts):
+    """Every part runs whatever the ones before it did, so that one run shows all of them; any fault still fails."""
+    faults = []
+    for part in parts:
+        try:
+            part()
+        except Exception as error:
+            traceback.print_exc()
+            evidence("failed-" + time.strftime("%H%M%S"))
+            faults.append(f"{type(error).__name__}: {error}")
+    assert not faults, f"{len(faults)} of {len(parts)} parts failed:\n" + "\n".join(faults)
+
+
+def restore_from_settings(count, numbers):
     empty_the_phone_book()
-    if choose_backup_in_settings(count):
-        confirm_import_and_wait("", count, 240)
-        assert number_total() == numbers, (number_total(), numbers)
-        screenshot("restored-from-settings")
-        press_dialog_button("restore status")
-        print(f"PASS: Contacts settings, Import contacts restored the backup file: {count} contacts, {numbers} numbers", flush=True)
+    if not choose_backup_in_settings(count):
+        return
+    confirm_import_and_wait("", count, 240)
+    assert number_total() == numbers, (number_total(), numbers)
+    screenshot("restored-from-settings")
+    press_dialog_button("restore status")
+    print(f"PASS: Contacts settings, Import contacts restored the backup file: {count} contacts, {numbers} numbers", flush=True)
+
+
+def restore_from_another_app(everything, count, numbers):
     empty_the_phone_book()
+    key("HOME")  # whatever the first way left in front, Android's file chooser included
     shell("wm", "size", "reset")
     shell("wm", "density", "reset")
     import_vcard("shomer-ci-restore.vcf", everything, "", count, 240)
@@ -700,7 +722,7 @@ def choose_backup_in_settings(count):
     it here, that is reported and False comes back; everything on our side of it must work."""
     name = None
     for path in sorted(shell("find", "/sdcard/Download/", "-name", quoted("Contacts_*.vcf")).split(), reverse=True):
-        if shell("grep", "-c", "BEGIN:VCARD", path) == str(count):
+        if shell("grep", "-c", "BEGIN:VCARD", path, "||", "true") == str(count):
             name = os.path.basename(path)
             media_uri(path)
             break
@@ -730,7 +752,7 @@ def choose_backup_in_settings(count):
 
 def walk_to(text):
     """Down until the row with this text has the focus, whichever app draws it."""
-    seen = []
+    seen, tree = [], ET.Element("nothing")
     for step in range(40):
         try:
             shell("rm", "-f", DUMP_PATH)
@@ -741,10 +763,10 @@ def walk_to(text):
             continue
         for node in tree.iter("node"):
             if node.get("focused") == "true":
-                left, top, right, bottom = box(node)
+                left, top, right, bottom = box(node.attrib)
                 words = [part.get("text") for part in node.iter("node") if part.get("text")]
                 seen.append((node.get("resource-id"), words[:4]))
-                if bottom - top < 110 and any(text in word for word in words):
+                if node.get("scrollable") != "true" and bottom - top < 200 and any(text in word for word in words):
                     return
         key("TAB" if step in (15, 28) else "DPAD_DOWN")
         time.sleep(0.4)
@@ -830,15 +852,7 @@ def automatic_backup_saves_everything():
     print("PASS: an unticked account is left out, the rest is saved", flush=True)
 
     # Each of these two runs whatever the other did, so that one run shows both.
-    faults = []
-    for part in (lambda: a_failed_backup_is_told(total), lambda: restore_the_backup(everything, total + 1)):
-        try:
-            part()
-        except Exception as error:
-            traceback.print_exc()
-            evidence()
-            faults.append(error)
-    assert not faults, faults
+    run_each(lambda: a_failed_backup_is_told(total), lambda: restore_the_backup(everything, total + 1))
 
     # Looked at last, so that a fault in the list doesn't hide what the files showed.
     local = [text for text in seen if re.fullmatch(r"Phone storage \(\d+\)", text)]
