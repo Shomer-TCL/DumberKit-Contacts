@@ -45,6 +45,14 @@ for setting in window_animation_scale transition_animation_scale animator_durati
   adb shell settings put global "$setting" 0
 done
 
+# On the version people have: look only.
+if [[ -n ${SHOMER_OLD_APK:-} ]]; then
+  adb shell wm size 240x320; adb shell wm density 120
+  bash tools/ci/caller/build.sh "$RUNNER_TEMP/caller.apk"
+  python3 tools/ci/copies_check.py "$SHOMER_OLD_APK" "$RUNNER_TEMP/caller.apk" look
+  exit 0
+fi
+
 shopt -s nullglob
 apks=(app/build/outputs/apk/foss/debug/*.apk)
 (( ${#apks[@]} == 1 ))

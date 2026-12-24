@@ -2,6 +2,11 @@ name: Android end-to-end checks
 
 on:
   workflow_dispatch:
+    inputs:
+      copies_on_release:
+        description: 'Only look for double screens on this published version (for example 0.1.3)'
+        type: string
+        default: ''
   pull_request:
     branches: [main]
   push:
@@ -37,7 +42,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Fetch the published version
+        if: inputs.copies_on_release
+        env:
+          VERSION: ${{ inputs.copies_on_release }}
+        run: |
+          sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
+          curl -fsSL -o "$RUNNER_TEMP/old.apk" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/shomer-contacts-$VERSION.apk"
+          echo "SHOMER_OLD_APK=$RUNNER_TEMP/old.apk" >> "$GITHUB_ENV"
       - name: Build and run the FOSS debug unit tests
+        if: ${{ !inputs.copies_on_release }}
         run: |
           sdkmanager 'platforms;android-36' 'platform-tools'
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
@@ -48,5 +63,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: backup-screens
-          path: ${{ runner.temp }}/backup-screens
+          path: |
+            ${{ runner.temp }}/backup-screens
+            ${{ runner.temp }}/copies
           if-no-files-found: ignore
