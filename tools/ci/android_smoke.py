@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import time
+import traceback
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.shomer.contacts.debug"
@@ -200,26 +201,49 @@ def shows_imported(nodes):
     return any(node.get("text", "").startswith("Aaa01") for node in nodes)
 
 
-def read_notification(title, text):
-    """On 240x320 the shade opens with only icons at the bottom: go down until the words themselves are on the screen."""
-    def height(part):
-        for node in steady_snapshot():
-            if part in node.get("text", ""):
-                left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "[0,0][0,0]")))
-                return min(bottom, 320) - top if right > left else 0
-        return 0
-
-    for step in range(14):
-        if height(title) >= 10 and height(text) >= 10:
-            print("notification can be read after", step, "steps (8 key presses, then swipes)", flush=True)
-            return
-        if step < 8:
-            key("DPAD_DOWN")
+def show_notification(title):
+    """Pictures of the notification and what the keys do in stock Android's shade. This reports and never fails: the
+    TCL has a shade of its own, which the emulator can't show. That the app said the right words is asserted apart."""
+    def in_shade():
+        for _ in range(4):
+            try:
+                shell("rm", "-f", DUMP_PATH)
+                shell("uiautomator", "dump", DUMP_PATH)
+                nodes = [n.attrib for n in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")]
+                break
+            except (ET.ParseError, subprocess.SubprocessError):
+                time.sleep(0.5)
         else:
-            shell("input", "swipe", "120", "240", "120", "120", "400")
-        time.sleep(1)
-    screenshot("failed-notification")
-    raise AssertionError("The notification's words never came on the screen")
+            return "the screen could not be read"
+        front = sorted({n.get("package") for n in nodes})
+        words = [(n.get("text"), n.get("bounds")) for n in nodes
+                 if n.get("text") and n.get("package") == "com.android.systemui"]
+        focus = [(n.get("package"), n.get("resource-id"), n.get("bounds")) for n in nodes if n.get("focused") == "true"]
+        return f"front {front} focus {focus} title there {any(title in w for w, _ in words)} words {words}"
+
+    try:
+        shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(2)
+        for step in range(9):
+            print("shade at 240x320 after", step, "presses of Down:", in_shade(), flush=True)
+            if step in (0, 1, 2, 4, 8):
+                screenshot(f"shade-{step}")
+            key("DPAD_DOWN")
+            time.sleep(0.7)
+        # As wide as the phone but taller, so that the words the app gives are seen as they are drawn.
+        shell("cmd", "statusbar", "collapse")
+        shell("wm", "size", "240x640")
+        time.sleep(3)
+        shell("cmd", "statusbar", "expand-notifications")
+        time.sleep(2)
+        print("shade at 240x640:", in_shade(), flush=True)
+        screenshot("shade-tall")
+    except Exception as error:
+        print("REPORT ONLY: the shade could not be looked at:", type(error).__name__, error, flush=True)
+    finally:
+        shell("cmd", "statusbar", "collapse")
+        shell("wm", "size", "240x320")
+        time.sleep(3)
 
 
 def import_vcard(file_name, vcard, prefix, count, seconds):
@@ -597,6 +621,58 @@ def add_contact(name, number, *account):
                 "--bind", "mimetype:s:vnd.android.cursor.item/" + kind, "--bind", "data1:s:" + value)
 
 
+def a_failed_backup_is_told(total):
+    # A backup that can't be written is told on the screen, and the next good one takes the message away.
+    good_prefs = read_prefs()
+    shell("am", "force-stop", PACKAGE)
+    bad, changed = re.subn(r'(<string name="auto_backup_folder">)[^<]*', r"\1/system/no-such-place", read_prefs())
+    assert changed == 1, good_prefs
+    folder = re.search(r'<string name="auto_backup_folder">([^<]*)', good_prefs).group(1)
+    write_prefs(re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", bad))
+    launcher()
+    wait_pref('name="automatic_backup_problem" value="true"', 60)
+    records = shell("dumpsys", "notification", "--noredact").split("mArchive")[0].split("NotificationRecord(")
+    told = [record for record in records if PACKAGE in record.splitlines()[0] and "id=433" in record.splitlines()[0]]
+    assert len(told) == 1, "The failed backup was not told"
+    print("told:", [line.strip() for line in told[0].splitlines() if "android.title" in line or "android.text" in line
+                    or "android.bigText" in line], flush=True)
+    assert re.search(r"android\.title=.*Contacts backup failed", told[0]), told[0][:1500]
+    assert re.search(r"android\.text=.*Your contacts were not saved", told[0]), told[0][:1500]
+    show_notification("Contacts backup failed")
+    open_app_settings()
+    move_to("the failed backup row", with_id("settings_manage_automatic_backups_holder"), 60)
+    screenshot("failed-row")
+    assert any("last backup failed" in node.get("text", "") for node in snapshot())
+    shell("am", "force-stop", PACKAGE)
+    write_prefs(read_prefs().replace("/system/no-such-place", folder))
+    assert next_automatic_backup().count("BEGIN:VCARD") == total
+    wait_pref('name="automatic_backup_problem" value="false"')
+    active = [line for line in shell("dumpsys", "notification", "--noredact").split("mArchive")[0].splitlines()
+              if "NotificationRecord(" in line and PACKAGE in line and "id=433" in line]
+    assert not active, active
+    open_app_settings()
+    move_to("the last backup row", with_id("settings_manage_automatic_backups_holder"), 60)
+    screenshot("last-saved-row")
+    assert any("last saved" in node.get("text", "") for node in snapshot())
+    print("PASS: a failed backup is told by a notification and in Settings, and both clear after a good one", flush=True)
+
+
+def restore_the_backup(everything, total):
+    # Restore the full backup onto an emptied phone book.
+    numbers = number_total()
+    shell("am", "force-stop", PACKAGE)
+    content("delete", "--uri", quoted("content://com.android.contacts/raw_contacts?caller_is_syncadapter=true"),
+            "--where", quoted("_id>0"))
+    assert phone_total() == 0
+    shell("wm", "size", "reset")
+    shell("wm", "density", "reset")
+    import_vcard("shomer-ci-restore.vcf", everything, "", total + 1, 240)
+    assert number_total() == numbers, (number_total(), numbers)
+    press_dialog_button("restore status")
+    shell("am", "force-stop", PACKAGE)
+    print(f"PASS: the automatic backup restored all {total + 1} contacts and {numbers} numbers", flush=True)
+
+
 def automatic_backup_saves_everything():
     adb("root")
     adb("wait-for-device")
@@ -671,52 +747,16 @@ def automatic_backup_saves_everything():
     assert without.count("BEGIN:VCARD") == total and "LaterFixture" not in without, without.count("BEGIN:VCARD")
     print("PASS: an unticked account is left out, the rest is saved", flush=True)
 
-    # A backup that can't be written is told on the screen, and the next good one takes the message away.
-    good_prefs = read_prefs()
-    shell("am", "force-stop", PACKAGE)
-    bad, changed = re.subn(r'(<string name="auto_backup_folder">)[^<]*', r"\1/system/no-such-place", read_prefs())
-    assert changed == 1, good_prefs
-    folder = re.search(r'<string name="auto_backup_folder">([^<]*)', good_prefs).group(1)
-    write_prefs(re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", bad))
-    launcher()
-    wait_pref('name="automatic_backup_problem" value="true"', 60)
-    told = shell("dumpsys", "notification", "--noredact")
-    assert "Contacts backup failed" in told, "The failed backup was not told"
-    shell("cmd", "statusbar", "expand-notifications")
-    time.sleep(2)
-    read_notification("Contacts backup failed", "Your contacts were not saved")
-    screenshot("failed-notification")
-    shell("cmd", "statusbar", "collapse")
-    open_app_settings()
-    move_to("the failed backup row", with_id("settings_manage_automatic_backups_holder"), 60)
-    screenshot("failed-row")
-    assert any("last backup failed" in node.get("text", "") for node in snapshot())
-    shell("am", "force-stop", PACKAGE)
-    write_prefs(read_prefs().replace("/system/no-such-place", folder))
-    assert next_automatic_backup().count("BEGIN:VCARD") == total
-    wait_pref('name="automatic_backup_problem" value="false"')
-    active = [line for line in shell("dumpsys", "notification", "--noredact").split("mArchive")[0].splitlines()
-              if "NotificationRecord(" in line and PACKAGE in line and "id=433" in line]
-    assert not active, active
-    open_app_settings()
-    move_to("the last backup row", with_id("settings_manage_automatic_backups_holder"), 60)
-    screenshot("last-saved-row")
-    assert any("last saved" in node.get("text", "") for node in snapshot())
-    print("PASS: a failed backup is told by a notification and in Settings, and both clear after a good one", flush=True)
-
-    # Restore the full backup onto an emptied phone book.
-    numbers = number_total()
-    shell("am", "force-stop", PACKAGE)
-    content("delete", "--uri", quoted("content://com.android.contacts/raw_contacts?caller_is_syncadapter=true"),
-            "--where", quoted("_id>0"))
-    assert phone_total() == 0
-    shell("wm", "size", "reset")
-    shell("wm", "density", "reset")
-    import_vcard("shomer-ci-restore.vcf", everything, "", total + 1, 240)
-    assert number_total() == numbers, (number_total(), numbers)
-    press_dialog_button("restore status")
-    shell("am", "force-stop", PACKAGE)
-    print(f"PASS: the automatic backup restored all {total + 1} contacts and {numbers} numbers", flush=True)
+    # Each of these two runs whatever the other did, so that one run shows both.
+    faults = []
+    for part in (lambda: a_failed_backup_is_told(total), lambda: restore_the_backup(everything, total)):
+        try:
+            part()
+        except Exception as error:
+            traceback.print_exc()
+            evidence()
+            faults.append(error)
+    assert not faults, faults
 
     # Looked at last, so that a fault in the list doesn't hide what the files showed.
     local = [text for text in seen if re.fullmatch(r"Phone storage \(\d+\)", text)]
