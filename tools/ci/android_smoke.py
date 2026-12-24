@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.shomer.contacts.debug"
 DUMP_PATH = "/data/local/tmp/shomer-e2e.xml"
+ONLY_RESTORE = os.environ.get("SMOKE_ONLY") == "restore"  # the short way: import, backup, wipe, restore
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 
 
@@ -258,6 +259,10 @@ def import_vcard(file_name, vcard, prefix, count, seconds):
     assert imported_count(prefix) == 0, "Imported fixture unexpectedly exists before the import"
     start("-a", "android.intent.action.VIEW", "-d", uri, "-t", "text/x-vcard", "--grant-read-uri-permission",
           "-n", PACKAGE + "/com.shomer.contacts.activities.MainActivity")
+    confirm_import_and_wait(prefix, count, seconds)
+
+
+def confirm_import_and_wait(prefix, count, seconds):
     wait_until("vCard import confirmation", lambda ui: resource(ui, "button1") and any(
         "Add contacts from this vCard" in node.get("text", "") for node in ui))
     press_dialog_button("import confirmation")
@@ -657,20 +662,94 @@ def a_failed_backup_is_told(total):
     print("PASS: a failed backup is told by a notification and in Settings, and both clear after a good one", flush=True)
 
 
-def restore_the_backup(everything, total):
-    # Restore the full backup onto an emptied phone book.
-    numbers = number_total()
+def empty_the_phone_book():
     shell("am", "force-stop", PACKAGE)
     content("delete", "--uri", quoted("content://com.android.contacts/raw_contacts?caller_is_syncadapter=true"),
             "--where", quoted("_id>0"))
-    assert phone_total() == 0
+    assert phone_total() == 0, phone_total()
+
+
+def restore_the_backup(everything, count):
+    """Restore the full backup onto an emptied phone book, twice: the way an owner does it, and opened from another app."""
+    numbers = number_total()
+    # Android passes on no right to read a file when root starts the app, so go back to the ordinary shell user.
+    adb("unroot")
+    time.sleep(3)
+    adb("wait-for-device")
+    assert shell("id", "-u") == "2000", shell("id")
+
+    empty_the_phone_book()
+    if choose_backup_in_settings(count):
+        confirm_import_and_wait("", count, 240)
+        assert number_total() == numbers, (number_total(), numbers)
+        screenshot("restored-from-settings")
+        press_dialog_button("restore status")
+        print(f"PASS: Contacts settings, Import contacts restored the backup file: {count} contacts, {numbers} numbers", flush=True)
+    empty_the_phone_book()
     shell("wm", "size", "reset")
     shell("wm", "density", "reset")
-    import_vcard("shomer-ci-restore.vcf", everything, "", total + 1, 240)
+    import_vcard("shomer-ci-restore.vcf", everything, "", count, 240)
     assert number_total() == numbers, (number_total(), numbers)
     press_dialog_button("restore status")
     shell("am", "force-stop", PACKAGE)
-    print(f"PASS: the automatic backup restored all {total + 1} contacts and {numbers} numbers", flush=True)
+    print(f"PASS: the automatic backup restored all {count} contacts and {numbers} numbers", flush=True)
+
+
+def choose_backup_in_settings(count):
+    """Pick the app's own backup file with the keys. The file chooser is Android's: if the keys can't be driven through
+    it here, that is reported and False comes back; everything on our side of it must work."""
+    name = None
+    for path in sorted(shell("find", "/sdcard/Download/", "-name", quoted("Contacts_*.vcf")).split(), reverse=True):
+        if shell("grep", "-c", "BEGIN:VCARD", path) == str(count):
+            name = os.path.basename(path)
+            media_uri(path)
+            break
+    assert name, "No backup file with all contacts on the phone"
+    open_app_settings()
+    move_to("Import contacts", with_id("contacts_import_holder"), 80)
+    key("DPAD_CENTER")
+    ui = wait_until("the import choices", lambda ui: has_text(ui, "One vCard file") or resource(ui, "button3"))
+    if not has_text(ui, "One vCard file"):  # the last import's result comes first
+        press_dialog_button("import another", "button3")
+        wait_until("the import choices", lambda ui: has_text(ui, "One vCard file"))
+    screenshot("import-choices")
+    walk_to("One vCard file")
+    key("DPAD_CENTER")
+    time.sleep(4)
+    screenshot("file-chooser")
+    try:
+        walk_to(name)
+    except AssertionError as error:
+        screenshot("file-chooser-stuck")
+        print("REPORT ONLY: Android's file chooser could not be walked with the keys here:", error, flush=True)
+        return False
+    screenshot("file-chosen")
+    key("DPAD_CENTER")
+    return True
+
+
+def walk_to(text):
+    """Down until the row with this text has the focus, whichever app draws it."""
+    seen = []
+    for step in range(40):
+        try:
+            shell("rm", "-f", DUMP_PATH)
+            shell("uiautomator", "dump", DUMP_PATH)
+            tree = ET.fromstring(adb("exec-out", "cat", DUMP_PATH))
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(0.5)
+            continue
+        for node in tree.iter("node"):
+            if node.get("focused") == "true":
+                left, top, right, bottom = box(node)
+                words = [part.get("text") for part in node.iter("node") if part.get("text")]
+                seen.append((node.get("resource-id"), words[:4]))
+                if bottom - top < 110 and any(text in word for word in words):
+                    return
+        key("TAB" if step in (15, 28) else "DPAD_DOWN")
+        time.sleep(0.4)
+    raise AssertionError(f"{text!r} never got the focus; focus went through {seen}; on screen "
+                         f"{[node.get('text') for node in tree.iter('node') if node.get('text')]}")
 
 
 def automatic_backup_saves_everything():
@@ -694,6 +773,9 @@ def automatic_backup_saves_everything():
     assert first.count("BEGIN:VCARD") == total, (first.count("BEGIN:VCARD"), total)
     wait_pref("last_auto_backup_time")
     print(f"PASS: turning it on saved all {total} contacts at once", flush=True)
+    if ONLY_RESTORE:
+        restore_the_backup(first, total)
+        return
 
     # Force stop takes the alarm away while Android still knows the app's intent; opening the app must set it again.
     print("before Force stop: alarm", backup_alarm(), "intent", kept_intents(), flush=True)
@@ -749,7 +831,7 @@ def automatic_backup_saves_everything():
 
     # Each of these two runs whatever the other did, so that one run shows both.
     faults = []
-    for part in (lambda: a_failed_backup_is_told(total), lambda: restore_the_backup(everything, total)):
+    for part in (lambda: a_failed_backup_is_told(total), lambda: restore_the_backup(everything, total + 1)):
         try:
             part()
         except Exception as error:
@@ -824,7 +906,8 @@ def main():
     except BaseException:
         evidence()
         raise
-    import_large_vcard_and_scroll_it()
+    if not ONLY_RESTORE:
+        import_large_vcard_and_scroll_it()
 
 
 if __name__ == "__main__":
