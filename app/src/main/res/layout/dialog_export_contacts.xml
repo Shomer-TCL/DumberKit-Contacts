@@ -68,7 +68,7 @@
             android:text="@string/include_contact_sources"
             android:textSize="@dimen/smaller_text_size" />
 
-        <org.fossify.commons.views.MyRecyclerView
+        <com.shomer.contacts.views.FullHeightRecyclerView
             android:id="@+id/export_contacts_list"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

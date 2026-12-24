@@ -440,11 +440,11 @@ def write_prefs(xml):
     assert read_prefs().strip() == xml.strip()
 
 
-def add_contact_in_new_account(name, number):
+def add_contact(name, number, *account):
     uri = "content://com.android.contacts/raw_contacts"
-    content("insert", "--uri", uri, "--bind", "account_name:s:NewBook", "--bind", "account_type:s:org.example.newbook")
-    found = rows(content("query", "--uri", uri, "--projection", "_id", "--where", quoted("account_name='NewBook'")))
-    raw = re.search(r"_id=(\d+)", found[-1]).group(1)
+    content("insert", "--uri", uri, *(account or ("--bind", "starred:i:0")))
+    found = rows(content("query", "--uri", uri, "--projection", "_id"))
+    raw = str(max(int(re.search(r"_id=(\d+)", row).group(1)) for row in found))
     for kind, value in (("name", name), ("phone_v2", number)):
         content("insert", "--uri", "content://com.android.contacts/data", "--bind", "raw_contact_id:i:" + raw,
                 "--bind", "mimetype:s:vnd.android.cursor.item/" + kind, "--bind", "data1:s:" + value)
@@ -462,15 +462,16 @@ def automatic_backup_saves_everything():
     key("DPAD_CENTER")
     wait_until("the backup dialog", lambda ui: resource(ui, "backup_contacts_folder"))
     seen = {}
-    for _ in range(12):
-        seen.update(ticks(snapshot()))
-        screenshot("dialog-%d" % len(seen))
+    for step in range(12):
+        nodes = snapshot()
+        seen.update(ticks(nodes))
+        on = [node.get("resource-id", "").rsplit("/", 1)[-1] for node in nodes if node.get("focused") == "true"]
+        print("backup dialog, step", step, "focus", on, "rows", ticks(nodes), flush=True)
+        screenshot("dialog-%02d" % step)
+        if on and on[0].startswith("button"):
+            break
         key("DPAD_DOWN")
         time.sleep(0.3)
-        if any("Phone storage" in text for text in seen):
-            break
-    assert any("Phone storage" in text for text in seen) and all(seen.values()), seen
-    print("ticked by default:", seen, flush=True)
     confirm_backup_dialog()
     wait_until("the saved backup setting", lambda ui: "auto_backup" in read_prefs(), seconds=10)
 
@@ -487,13 +488,19 @@ def automatic_backup_saves_everything():
     assert saved.count("BEGIN:VCARD") == total, (saved.count("BEGIN:VCARD"), total)
     assert all(f"Aaa{i:02d}" in saved for i in range(1, IMPORT_COUNT + 1))
     print(f"PASS: with the old ticks, automatic backup saved all {total} contacts, imported ones included", flush=True)
+    # The list must show them too, with their own count ("Phone storage (not visible by other apps)" is another row).
+    local = [text for text in seen if re.fullmatch(r"Phone storage \(\d+\)", text)]
+    assert local == [f"Phone storage ({total})"] and all(seen.values()), (total, seen)
+    print("PASS: the keys reach every row of the list, all ticked:", list(seen), flush=True)
 
-    # An account that shows up later is saved on its own.
-    add_contact_in_new_account("LaterFixture", "2025550188")
+    # Contacts added after the backup was set up, on the phone and in an account that is new, are saved on their own.
+    add_contact("LaterOnPhone", "2025550177")
+    total += 1
+    add_contact("LaterFixture", "2025550188", "--bind", "account_name:s:NewBook", "--bind", "account_type:s:org.example.newbook")
     assert phone_total() == total + 1
     everything = next_automatic_backup()
-    assert everything.count("BEGIN:VCARD") == total + 1 and "LaterFixture" in everything
-    print("PASS: a new account was saved without choosing it", flush=True)
+    assert everything.count("BEGIN:VCARD") == total + 1 and "LaterFixture" in everything and "LaterOnPhone" in everything
+    print(f"PASS: all {total + 1} contacts saved, the two added later included, one of them in a new account", flush=True)
 
     # Leaving one out is still possible, and only that one goes.
     open_app_settings()
