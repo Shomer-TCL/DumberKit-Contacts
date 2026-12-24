@@ -14,6 +14,10 @@
     <item name="dpad_contact_binding" type="id" />
     <string name="contacts_backup_saves_everything">Saves all contacts, new ones too. Untick what to leave out:</string>
     <string name="contacts_backup_retry_settings">Automatic backups: last backup failed</string>
+    <string name="contacts_backup_last_saved">Automatic backups: last saved %1$s</string>
+    <string name="contacts_backup_channel">Automatic backups</string>
+    <string name="contacts_backup_failed_title">Contacts backup failed</string>
+    <string name="contacts_backup_failed_text">Your contacts were not saved. Open Contacts settings, Automatic backups, and check the folder.</string>
     <string name="contacts_searching">Searching contacts…</string>
     <string name="contacts_search_try_again">Search is busy. Try typing again.</string>
     <string name="contacts_load_timed_out">Contacts took too long to load. Try again.</string>

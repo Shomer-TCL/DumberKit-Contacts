@@ -7,7 +7,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 internal object AutomaticBackupPlan {
-    fun needsScheduling(existingAlarmToken: Boolean): Boolean = !existingAlarmToken
+    /** A backup is missed when none was made since the last six o'clock. */
+    fun isMissed(lastBackup: Long, now: DateTime): Boolean = lastBackup < next(now).minusDays(1).millis
 
     fun next(now: DateTime): DateTime {
         val atSix = now.withTime(6, 0, 0, 0)

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.View
@@ -385,7 +386,8 @@ class SettingsActivity : SimpleActivity() {
                     activity = this,
                     onSuccess = {
                         enableOrDisableAutomaticBackups(true)
-                        scheduleNextAutomaticBackup()
+                        // The first backup is made now, not only at six the next morning.
+                        ensureAutomaticBackupScheduled()
                     }
                 )
             } else {
@@ -396,11 +398,14 @@ class SettingsActivity : SimpleActivity() {
     }
 
     private fun setupManageAutomaticBackups() {
+        val last = config.lastAutoBackupTime
         val label = when {
-            config.automaticBackupProblem -> R.string.contacts_backup_retry_settings
-            else -> org.fossify.commons.R.string.manage_automatic_backups
+            config.automaticBackupProblem -> getString(R.string.contacts_backup_retry_settings)
+            last > 0 -> getString(R.string.contacts_backup_last_saved, DateUtils.formatDateTime(this, last,
+                DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL))
+            else -> getString(org.fossify.commons.R.string.manage_automatic_backups)
         }
-        binding.settingsManageAutomaticBackups.setText(label)
+        binding.settingsManageAutomaticBackups.text = label
         binding.settingsManageAutomaticBackupsHolder.beVisibleIf(isRPlus() && config.autoBackup)
         binding.settingsManageAutomaticBackupsHolder.setOnClickListener {
             ManageAutoBackupsDialog(
@@ -408,7 +413,7 @@ class SettingsActivity : SimpleActivity() {
                 onSuccess = {
                     config.automaticBackupProblem = false
                     setupManageAutomaticBackups()
-                    scheduleNextAutomaticBackup()
+                    ensureAutomaticBackupScheduled()
                 }
             )
         }

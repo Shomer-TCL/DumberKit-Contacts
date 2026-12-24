@@ -1,7 +1,9 @@
 package com.shomer.contacts.helpers
 
 import android.content.Context
+import android.provider.ContactsContract.RawContacts
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.shomer.contacts.extensions.config
@@ -37,14 +39,18 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         val filename = AutomaticBackupPlan.filename(filenamePattern, DateTime.now())
 
         if (folderPath.isBlank() || filename == null ||
-            !app.hasPermission(PERMISSION_READ_CONTACTS)) return@withContext failed()
+            !app.hasPermission(PERMISSION_READ_CONTACTS)) return@withContext failed("folder, name or contacts permission")
 
         var parts = emptyList<BackupPart>()
         try {
             val contacts = withTimeoutOrNull(COLLECT_TIMEOUT_MS) { collectContacts(app) }
-                ?: return@withContext failed()
+                ?: return@withContext failed("reading the contacts took too long")
             val selection = ExportAccounts.allExcept(app, contacts, leftOut)
-            if (selection.isEmpty()) return@withContext Result.success()
+            if (selection.isEmpty()) {
+                // Nothing to save is fine on an empty phone, or when everything there was left out on purpose.
+                val missed = leftOut.isEmpty() && contactsOnPhone(app) > 0
+                return@withContext if (missed) failed("no contacts were read") else Result.success()
+            }
             if (!destinationStillCurrent(app, folderPath, filenamePattern, leftOut)) return@withContext Result.success()
             val folder = File(folderPath)
             val path = File(folder, filename).absolutePath
@@ -61,11 +67,14 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
             else ContactBackupParts.writeLocal(folder, parts, allowed)
             config.lastAutoBackupTime = DateTime.now().millis
             config.automaticBackupProblem = false
+            Log.i(TAG, "saved ${selection.size} contacts")
+            BackupFailureNotice.clear(app)
             Result.success()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            failed()
+        } catch (e: Exception) {
+            // Without the message: it can quote contact data.
+            failed("${e.javaClass.name} at ${e.stackTrace.take(6).joinToString(" < ")}")
         } finally {
             parts.forEach { it.file.delete() }
         }
@@ -77,10 +86,17 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
                 autoBackupLeftOut == leftOut
         }
 
-    private fun failed(): Result {
+    /** The owner relies on these backups, so a failed one is told, not only marked in Settings. */
+    private fun failed(reason: String): Result {
+        Log.w(TAG, "backup failed: $reason")
         applicationContext.config.automaticBackupProblem = true
+        BackupFailureNotice.show(applicationContext)
         return Result.failure()
     }
+
+    private fun contactsOnPhone(app: Context): Int =
+        app.contentResolver.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID), "${RawContacts.DELETED} = 0", null, null)
+            ?.use { it.count } ?: 0
 
     private suspend fun collectContacts(app: Context): ArrayList<Contact> =
         suspendCancellableCoroutine { continuation ->
@@ -94,6 +110,7 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
 
     internal companion object {
         const val WORK_NAME = "contacts-automatic-backup"
+        private const val TAG = "ContactsBackup"
         private const val COLLECT_TIMEOUT_MS = 45_000L
     }
 }

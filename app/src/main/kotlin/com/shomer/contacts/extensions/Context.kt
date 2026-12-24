@@ -64,12 +64,13 @@ private fun Context.findAutomaticBackupIntent(): PendingIntent? = PendingIntent.
     PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
 )
 
-/** Do not replace an inexact alarm that is already due but hasn't been delivered. */
+/**
+ * Sets the daily alarm again every time, and makes a backup now if the last one was missed. That an intent for the
+ * alarm still exists says nothing: Android keeps it after a Force stop, which removes the alarm itself. An alarm that
+ * is due but not delivered yet isn't lost either, that day's backup is then the missed one.
+ */
 fun Context.ensureAutomaticBackupScheduled() {
-    if (!isRPlus() || !config.autoBackup) return
-    if (AutomaticBackupPlan.needsScheduling(findAutomaticBackupIntent() != null)) {
-        checkAndBackupContactsOnBoot()
-    }
+    checkAndBackupContactsOnBoot()
 }
 
 fun Context.cancelScheduledAutomaticBackup() {
@@ -83,8 +84,7 @@ fun Context.cancelScheduledAutomaticBackup() {
 
 fun Context.checkAndBackupContactsOnBoot(): Operation? {
     if (!isRPlus() || !config.autoBackup) return null
-    val previousScheduledBackupTime = AutomaticBackupPlan.next(DateTime.now()).minusDays(1).millis
-    if (config.lastAutoBackupTime < previousScheduledBackupTime) return backupContacts()
+    if (AutomaticBackupPlan.isMissed(config.lastAutoBackupTime, DateTime.now())) return backupContacts()
     scheduleNextAutomaticBackup()
     return null
 }

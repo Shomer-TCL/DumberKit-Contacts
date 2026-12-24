@@ -10,9 +10,12 @@ import java.io.File
 import java.io.IOException
 
 class AutomaticBackupPlanTest {
-    @Test fun openingSettingsDoesNotReplaceAnExistingInexactAlarm() {
-        org.junit.Assert.assertFalse(AutomaticBackupPlan.needsScheduling(existingAlarmToken = true))
-        org.junit.Assert.assertTrue(AutomaticBackupPlan.needsScheduling(existingAlarmToken = false))
+    @Test fun aBackupIsMissedWhenNoneWasMadeSinceSixOClock() {
+        val now = DateTime(2026, 12, 10, 9, 30, DateTimeZone.UTC)
+        assertTrue(AutomaticBackupPlan.isMissed(0L, now))
+        assertTrue(AutomaticBackupPlan.isMissed(now.withTime(5, 59, 59, 0).millis, now))
+        assertFalse(AutomaticBackupPlan.isMissed(now.withTime(6, 0, 3, 0).millis, now))
+        assertFalse(AutomaticBackupPlan.isMissed(now.minusDays(1).withTime(6, 0, 3, 0).millis, now.withTime(5, 0, 0, 0)))
     }
 
     @Test fun onlyUntickedAccountsAreLeftOutSoNewOnesAreSaved() {

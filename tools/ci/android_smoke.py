@@ -371,6 +371,53 @@ def ticks(nodes):
     return {node.get("text"): node.get("checked") == "true" for node in resource(nodes, "filter_contact_source_checkbox")}
 
 
+def focus_mark(nodes):
+    return [(node.get("resource-id", ""), node.get("bounds"), tuple(ticks(nodes))) for node in nodes
+            if node.get("focused") == "true"]
+
+
+def steady_snapshot():
+    for _ in range(5):
+        try:
+            return snapshot()
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(0.5)
+    return snapshot()
+
+
+def to_dialog_top():
+    """Up from the buttons, where the dialog starts, through the list to the first field."""
+    last, same = None, 0
+    for _ in range(40):
+        nodes = steady_snapshot()
+        mark = focus_mark(nodes)
+        same = same + 1 if mark == last else 0
+        if same == 2:
+            return
+        last = mark
+        key("DPAD_UP")
+        time.sleep(0.3)
+
+
+def walk_dialog(shot):
+    """Every row the keys reach, from the top of the dialog down to its buttons."""
+    to_dialog_top()
+    reached, seen = [], {}
+    for step in range(25):
+        nodes = steady_snapshot()
+        seen.update(ticks(nodes))
+        on = [node for node in nodes if node.get("focused") == "true"]
+        names = [node.get("resource-id", "").rsplit("/", 1)[-1] for node in on]
+        print(shot, "step", step, "focus", names, "rows on screen", ticks(nodes), flush=True)
+        screenshot("%s-%02d" % (shot, step))
+        if names and names[0].startswith("button"):
+            break
+        reached += [text for text in ticks(nodes) if any(account_row(text)(node, nodes) for node in on)]
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+    return list(dict.fromkeys(reached)), seen
+
+
 def account_row(start_of_text):
     def wanted(focused, nodes):
         left, top, right, bottom = box(focused)
@@ -408,14 +455,8 @@ def backup_sets():
     return set(shell("find", "/sdcard/", "-name", quoted("*.contacts-set.json")).split())
 
 
-def next_automatic_backup():
-    """The app's own catch-up of a missed backup: closed, no alarm left, last backup long ago, then opened."""
-    before = backup_sets()
-    shell("am", "force-stop", PACKAGE)
-    prefs = re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", read_prefs())
-    write_prefs(prefs)
-    launcher()
-    deadline = time.monotonic() + 120
+def wait_for_backup(before, what, seconds=120):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         made = backup_sets() - before
         if made:
@@ -423,12 +464,87 @@ def next_automatic_backup():
             names = [part["file"] for part in json.loads(shell("cat", quoted(marker)))["parts"]]
             folder = os.path.dirname(marker)
             text = "".join(adb("exec-out", "cat", folder + "/" + name) + "\r\n" for name in names)
-            print("automatic backup:", folder, names, text.count("BEGIN:VCARD"), "contacts", flush=True)
+            print(what + ":", folder, names, text.count("BEGIN:VCARD"), "contacts", flush=True)
             return text
         time.sleep(2)
-    print(shell("dumpsys", "jobscheduler", PACKAGE)[-2500:])
-    print(read_prefs())
-    raise AssertionError("No automatic backup appeared")
+    raise AssertionError(f"No backup file appeared: {what}")
+
+
+def next_automatic_backup():
+    """The app's own catch-up of a missed backup: Force stop, last backup long ago, then opened."""
+    before = backup_sets()
+    shell("am", "force-stop", PACKAGE)
+    write_prefs(re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", read_prefs()))
+    launcher()
+    text = wait_for_backup(before, "missed backup made on opening")
+    wait_pref("last_auto_backup_time")
+    return text
+
+
+def wait_pref(wanted, seconds=20):
+    deadline = time.monotonic() + seconds
+    while wanted not in read_prefs():
+        assert time.monotonic() < deadline, f"{wanted} not in the app's settings:\n{read_prefs()}"
+        time.sleep(1)
+
+
+def backup_alarm():
+    """The daily alarm as Android holds it, not what the app thinks."""
+    lines = shell("dumpsys", "alarm").splitlines()
+    return [" ".join(line.split()) + " | " + " ".join(lines[i + 1].split()) for i, line in enumerate(lines[:-1])
+            if "Alarm{" in line and PACKAGE in line and "AutomaticBackupReceiver" in lines[i + 1]]
+
+
+def kept_intents():
+    return [line.strip() for line in shell("dumpsys", "activity", "intents").splitlines()
+            if "PendingIntentRecord" in line and PACKAGE in line and "broadcastIntent" in line]
+
+
+def evidence():
+    """Everything needed to tell why, in one run."""
+    def lines(what, output, keep=lambda line: True, limit=120):
+        found = [line.rstrip() for line in output.splitlines() if keep(line)]
+        print(f"--- {what} ({len(found)} lines)", *found[-limit:], sep="\n", flush=True)
+
+    for what, collect in {
+        "clock": lambda: lines("clock", shell("date")),
+        "log": lambda: lines("log", adb("logcat", "-d", "-v", "time"), lambda line: any(word in line for word in (
+            "ContactsBackup", "WM-", "AndroidRuntime", PACKAGE)), 200),
+        "alarm": lambda: lines("alarm", shell("dumpsys", "alarm"), lambda line: PACKAGE in line),
+        "kept intents": lambda: print("--- kept intents", kept_intents(), flush=True),
+        "jobs": lambda: lines("jobs", shell("dumpsys", "jobscheduler", PACKAGE), limit=150),
+        "settings": lambda: lines("settings", read_prefs()),
+        "files": lambda: lines("files", shell("ls", "-lR", "/sdcard/Download"), limit=40),
+        "screen": lambda: lines("screen", "\n".join(str({k: node.get(k) for k in (
+            "resource-id", "text", "focused", "checked", "bounds")}) for node in snapshot())),
+        "picture": lambda: screenshot("failed"),
+    }.items():
+        try:
+            collect()
+        except Exception as error:
+            print("---", what, "not readable:", type(error).__name__, error, flush=True)
+
+
+def daily_alarm_makes_a_backup():
+    """The real thing: the app is closed, the clock reaches six in the morning, nobody opens anything."""
+    before = backup_sets()
+    key("HOME")
+    time.sleep(2)
+    shell("am", "kill", PACKAGE)
+    time.sleep(2)
+    print("running before six:", subprocess.run(("adb", "shell", "pidof", PACKAGE), text=True, capture_output=True,
+                                                timeout=25).stdout.strip() or "no", flush=True)
+    shell("settings", "put", "global", "auto_time", "0")
+    now = int(shell("date", "+%s"))
+    today = shell("date", "+%H%M")
+    day = shell("date", "-d", "@" + str(now if today < "0555" else now + 86400), "+%m%d")
+    year = shell("date", "-d", "@" + str(now if today < "0555" else now + 86400), "+%Y")
+    shell("date", f"{day}0559{year}.30")
+    print("clock set to", shell("date"), "alarm", backup_alarm(), flush=True)
+    text = wait_for_backup(before, "daily backup by the alarm", 240)
+    print("made by", shell("date"), "next alarm", backup_alarm(), flush=True)
+    assert backup_alarm(), "The next day's alarm was not set"
+    return text
 
 
 def read_prefs():
@@ -453,6 +569,7 @@ def add_contact(name, number, *account):
 def automatic_backup_saves_everything():
     adb("root")
     adb("wait-for-device")
+    adb("logcat", "-G", "4M")
     shell("wm", "size", "240x320")
     shell("wm", "density", "120")
 
@@ -461,19 +578,30 @@ def automatic_backup_saves_everything():
     move_to("Enable automatic backups", with_id("settings_enable_automatic_backups_holder"), 60)
     key("DPAD_CENTER")
     wait_until("the backup dialog", lambda ui: resource(ui, "backup_contacts_folder"))
-    seen = {}
-    for step in range(12):
-        nodes = snapshot()
-        seen.update(ticks(nodes))
-        on = [node.get("resource-id", "").rsplit("/", 1)[-1] for node in nodes if node.get("focused") == "true"]
-        print("backup dialog, step", step, "focus", on, "rows", ticks(nodes), flush=True)
-        screenshot("dialog-%02d" % step)
-        if on and on[0].startswith("button"):
-            break
-        key("DPAD_DOWN")
-        time.sleep(0.3)
+    reached, seen = walk_dialog("dialog")
+    before = backup_sets()
     confirm_backup_dialog()
-    wait_until("the saved backup setting", lambda ui: "auto_backup" in read_prefs(), seconds=10)
+    first = wait_for_backup(before, "backup on turning it on")
+    total = phone_total()
+    assert total > IMPORT_COUNT, total
+    assert first.count("BEGIN:VCARD") == total, (first.count("BEGIN:VCARD"), total)
+    wait_pref("last_auto_backup_time")
+    print(f"PASS: turning it on saved all {total} contacts at once", flush=True)
+
+    # Force stop takes the alarm away while Android still knows the app's intent; opening the app must set it again.
+    print("before Force stop: alarm", backup_alarm(), "intent", kept_intents(), flush=True)
+    assert backup_alarm(), "No daily alarm after turning it on"
+    shell("am", "force-stop", PACKAGE)
+    time.sleep(1)
+    print("after Force stop: alarm", backup_alarm(), "intent", kept_intents(), flush=True)
+    assert not backup_alarm()
+    launcher()
+    wait_until("the contacts list", lambda ui: resource(ui, "main_title"))
+    print("opened again: alarm", backup_alarm(), flush=True)
+    assert backup_alarm(), "The daily alarm did not come back after a Force stop"
+    daily = daily_alarm_makes_a_backup()
+    assert daily.count("BEGIN:VCARD") == total, (daily.count("BEGIN:VCARD"), total)
+    print(f"PASS: the daily alarm saved all {total} contacts with the app closed", flush=True)
 
     # A phone set up by an older version: only the MediaTek "Phone" account was ticked, not the imported contacts.
     shell("am", "force-stop", PACKAGE)
@@ -482,16 +610,10 @@ def automatic_backup_saves_everything():
     prefs = re.sub(r'\s*<set name="backup_left_out_accounts_v3"\s*/>', "", read_prefs())
     assert "backup_left_out" not in prefs, prefs
     write_prefs(prefs.replace("</map>", old + "\n</map>"))
-    total = phone_total()
-    assert total > IMPORT_COUNT, total
     saved = next_automatic_backup()
     assert saved.count("BEGIN:VCARD") == total, (saved.count("BEGIN:VCARD"), total)
     assert all(f"Aaa{i:02d}" in saved for i in range(1, IMPORT_COUNT + 1))
     print(f"PASS: with the old ticks, automatic backup saved all {total} contacts, imported ones included", flush=True)
-    # The list must show them too, with their own count ("Phone storage (not visible by other apps)" is another row).
-    local = [text for text in seen if re.fullmatch(r"Phone storage \(\d+\)", text)]
-    assert local == [f"Phone storage ({total})"] and all(seen.values()), (total, seen)
-    print("PASS: the keys reach every row of the list, all ticked:", list(seen), flush=True)
 
     # Contacts added after the backup was set up, on the phone and in an account that is new, are saved on their own.
     add_contact("LaterOnPhone", "2025550177")
@@ -507,6 +629,7 @@ def automatic_backup_saves_everything():
     move_to("Manage automatic backups", with_id("settings_manage_automatic_backups_holder"), 60)
     key("DPAD_CENTER")
     wait_until("the backup dialog", lambda ui: resource(ui, "backup_contacts_folder"))
+    to_dialog_top()
     move_to("the NewBook account", account_row("NewBook"))
     key("DPAD_CENTER")
     wait_until("NewBook unticked", lambda ui: any(
@@ -516,6 +639,38 @@ def automatic_backup_saves_everything():
     without = next_automatic_backup()
     assert without.count("BEGIN:VCARD") == total and "LaterFixture" not in without, without.count("BEGIN:VCARD")
     print("PASS: an unticked account is left out, the rest is saved", flush=True)
+
+    # A backup that can't be written is told on the screen, and the next good one takes the message away.
+    good_prefs = read_prefs()
+    shell("am", "force-stop", PACKAGE)
+    bad, changed = re.subn(r'(<string name="auto_backup_folder">)[^<]*', r"\1/system/no-such-place", read_prefs())
+    assert changed == 1, good_prefs
+    folder = re.search(r'<string name="auto_backup_folder">([^<]*)', good_prefs).group(1)
+    write_prefs(re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", bad))
+    launcher()
+    wait_pref('name="automatic_backup_problem" value="true"', 60)
+    told = shell("dumpsys", "notification", "--noredact")
+    assert "Contacts backup failed" in told, "The failed backup was not told"
+    shell("cmd", "statusbar", "expand-notifications")
+    time.sleep(2)
+    screenshot("failed-notification")
+    shell("cmd", "statusbar", "collapse")
+    open_app_settings()
+    move_to("the failed backup row", with_id("settings_manage_automatic_backups_holder"), 60)
+    screenshot("failed-row")
+    assert any("last backup failed" in node.get("text", "") for node in snapshot())
+    shell("am", "force-stop", PACKAGE)
+    write_prefs(read_prefs().replace("/system/no-such-place", folder))
+    assert next_automatic_backup().count("BEGIN:VCARD") == total
+    wait_pref('name="automatic_backup_problem" value="false"')
+    active = [line for line in shell("dumpsys", "notification", "--noredact").split("mArchive")[0].splitlines()
+              if "NotificationRecord(" in line and PACKAGE in line and "id=433" in line]
+    assert not active, active
+    open_app_settings()
+    move_to("the last backup row", with_id("settings_manage_automatic_backups_holder"), 60)
+    screenshot("last-saved-row")
+    assert any("last saved" in node.get("text", "") for node in snapshot())
+    print("PASS: a failed backup is told by a notification and in Settings, and both clear after a good one", flush=True)
 
     # Restore the full backup onto an emptied phone book.
     numbers = number_total()
@@ -530,6 +685,12 @@ def automatic_backup_saves_everything():
     press_dialog_button("restore status")
     shell("am", "force-stop", PACKAGE)
     print(f"PASS: the automatic backup restored all {total + 1} contacts and {numbers} numbers", flush=True)
+
+    # Looked at last, so that a fault in the list doesn't hide what the files showed.
+    local = [text for text in seen if re.fullmatch(r"Phone storage \(\d+\)", text)]
+    assert local == [f"Phone storage ({first.count('BEGIN:VCARD')})"] and all(seen.values()), seen
+    assert set(reached) == set(seen), (reached, seen)
+    print("PASS: the keys reach every row of the list, all ticked:", reached, flush=True)
 
 
 def main():
@@ -586,7 +747,11 @@ def main():
     wait_until("persisted synthetic contact after process restart", lambda ui: has_text(ui, NAME))
     print("PASS: installed Contacts, saved a synthetic contact, restarted the app and found the saved row", flush=True)
     import_vcard_and_find_it()
-    automatic_backup_saves_everything()
+    try:
+        automatic_backup_saves_everything()
+    except BaseException:
+        evidence()
+        raise
     import_large_vcard_and_scroll_it()
 
 
