@@ -9,7 +9,6 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.shomer.contacts.debug"
 DUMP_PATH = "/data/local/tmp/shomer-e2e.xml"
-ONLY_RESTORE = os.environ.get("SMOKE_ONLY") == "restore"  # the short way: import, backup, wipe, restore
 assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
 
 
@@ -795,9 +794,6 @@ def automatic_backup_saves_everything():
     assert first.count("BEGIN:VCARD") == total, (first.count("BEGIN:VCARD"), total)
     wait_pref("last_auto_backup_time")
     print(f"PASS: turning it on saved all {total} contacts at once", flush=True)
-    if ONLY_RESTORE:
-        restore_the_backup(first, total)
-        return
 
     # Force stop takes the alarm away while Android still knows the app's intent; opening the app must set it again.
     print("before Force stop: alarm", backup_alarm(), "intent", kept_intents(), flush=True)
@@ -920,8 +916,7 @@ def main():
     except BaseException:
         evidence()
         raise
-    if not ONLY_RESTORE:
-        import_large_vcard_and_scroll_it()
+    import_large_vcard_and_scroll_it()
 
 
 if __name__ == "__main__":
