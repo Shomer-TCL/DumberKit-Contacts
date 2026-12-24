@@ -20,8 +20,18 @@ internal object ExportAccounts {
     fun key(name: String?, type: String?): String = "raw:v1:${name.orEmpty().length}:${name.orEmpty()}:${type.orEmpty()}"
     fun key(source: ContactSource): String = if (source.type == SMT_PRIVATE) PRIVATE else key(source.name, source.type)
 
-    fun filter(context: Context, contacts: List<Contact>, approved: Set<String>): List<Contact> {
-        if (approved.isEmpty()) return emptyList()
+    fun filter(context: Context, contacts: List<Contact>, approved: Set<String>): List<Contact> =
+        if (approved.isEmpty()) emptyList() else keep(context, contacts) { it in approved }
+
+    /** Every contact, account-less ones and accounts never seen before too, but not those of [leftOut]. */
+    fun allExcept(context: Context, contacts: List<Contact>, leftOut: Set<String>): List<Contact> =
+        keep(context, contacts) { it !in leftOut }
+
+    /** What to remember as left out: the unticked rows, and earlier ones whose account isn't listed right now. */
+    fun leftOut(listed: Set<String>, ticked: Set<String>, before: Set<String>): Set<String> =
+        (listed - ticked) + (before - listed)
+
+    private fun keep(context: Context, contacts: List<Contact>, wanted: (String) -> Boolean): List<Contact> {
         val allowed = hashSetOf<Int>()
         for (ids in contacts.asSequence().filter { !it.isPrivate() && it.id > 0 }.map { it.id }.distinct().chunked(250)) {
             val placeholders = ids.joinToString(",") { "?" }
@@ -30,11 +40,11 @@ internal object ExportAccounts {
                 arrayOf(RawContacts._ID, RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE),
                 "${RawContacts.DELETED} = 0 AND ${RawContacts._ID} IN ($placeholders)", args, null)).use { cursor ->
                 while (cursor.moveToNext()) {
-                    if (key(cursor.getString(1), cursor.getString(2)) in approved) allowed += cursor.getInt(0)
+                    if (wanted(key(cursor.getString(1), cursor.getString(2)))) allowed += cursor.getInt(0)
                 }
             }
         }
-        return contacts.filter { if (it.isPrivate()) PRIVATE in approved else it.id in allowed }
+        return contacts.filter { if (it.isPrivate()) wanted(PRIVATE) else it.id in allowed }
     }
 }
 

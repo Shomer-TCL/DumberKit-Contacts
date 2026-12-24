@@ -67,7 +67,7 @@
             android:layout_height="wrap_content"
             android:paddingStart="@dimen/activity_margin"
             android:paddingEnd="@dimen/activity_margin"
-            android:text="@string/include_contact_sources"
+            android:text="@string/contacts_backup_saves_everything"
             android:textSize="@dimen/smaller_text_size" />
 
         <org.fossify.commons.views.MyRecyclerView

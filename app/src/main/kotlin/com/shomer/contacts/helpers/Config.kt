@@ -27,9 +27,13 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getBoolean("automatic_backup_problem", false)
         set(value) = prefs.edit().putBoolean("automatic_backup_problem", value).apply()
 
-    var autoBackupContactSources: Set<String>
-        get() = prefs.getStringSet("approved_backup_accounts_v2", setOf())!!
-        set(autoBackupContactSources) = prefs.edit().remove("approved_backup_accounts_v2").putStringSet("approved_backup_accounts_v2", autoBackupContactSources)
-            .apply()
+    /**
+     * What the owner left out of automatic backups ([ExportAccounts.key]); everything else is saved, accounts and
+     * imports added later too. The older list of ticked accounts missed those, so it is dropped, not read.
+     */
+    var autoBackupLeftOut: Set<String>
+        get() = prefs.getStringSet("backup_left_out_accounts_v3", setOf())!!.toSet()
+        set(leftOut) = prefs.edit().remove("approved_backup_accounts_v2")
+            .putStringSet("backup_left_out_accounts_v3", leftOut.toSet()).apply()
 
 }

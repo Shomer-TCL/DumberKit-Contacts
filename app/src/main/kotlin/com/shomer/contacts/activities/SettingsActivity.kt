@@ -397,7 +397,6 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupManageAutomaticBackups() {
         val label = when {
-            config.autoBackupContactSources.isEmpty() -> R.string.contacts_backup_reselect_accounts
             config.automaticBackupProblem -> R.string.contacts_backup_retry_settings
             else -> org.fossify.commons.R.string.manage_automatic_backups
         }

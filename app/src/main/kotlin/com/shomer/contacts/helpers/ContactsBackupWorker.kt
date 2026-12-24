@@ -31,12 +31,11 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         val app = applicationContext
         val config = app.config
         if (!isRPlus() || !config.autoBackup) return@withContext Result.success()
-        val sources = config.autoBackupContactSources.toSet()
+        val leftOut = config.autoBackupLeftOut
         val folderPath = config.autoBackupFolder
         val filenamePattern = config.autoBackupFilename
         val filename = AutomaticBackupPlan.filename(filenamePattern, DateTime.now())
 
-        if (sources.isEmpty()) return@withContext Result.success() // Legacy name-only selection needs approval again.
         if (folderPath.isBlank() || filename == null ||
             !app.hasPermission(PERMISSION_READ_CONTACTS)) return@withContext failed()
 
@@ -44,9 +43,9 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         try {
             val contacts = withTimeoutOrNull(COLLECT_TIMEOUT_MS) { collectContacts(app) }
                 ?: return@withContext failed()
-            val selection = ExportAccounts.filter(app, contacts, sources)
+            val selection = ExportAccounts.allExcept(app, contacts, leftOut)
             if (selection.isEmpty()) return@withContext Result.success()
-            if (!destinationStillCurrent(app, folderPath, filenamePattern, sources)) return@withContext Result.success()
+            if (!destinationStillCurrent(app, folderPath, filenamePattern, leftOut)) return@withContext Result.success()
             val folder = File(folderPath)
             val path = File(folder, filename).absolutePath
             val parent = if (app.hasProperStoredFirstParentUri(path))
@@ -56,7 +55,7 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
             parts = ContactBackupParts.stage(app, filename, selection) { it in occupied }
             val allowed = {
                 ensureActive()
-                app.hasPermission(PERMISSION_READ_CONTACTS) && destinationStillCurrent(app, folderPath, filenamePattern, sources)
+                app.hasPermission(PERMISSION_READ_CONTACTS) && destinationStillCurrent(app, folderPath, filenamePattern, leftOut)
             }
             if (parent != null) ContactBackupParts.writeTree(app, parent, parts, allowed)
             else ContactBackupParts.writeLocal(folder, parts, allowed)
@@ -72,10 +71,10 @@ class ContactsBackupWorker(context: Context, parameters: WorkerParameters) : Cor
         }
     }
 
-    private fun destinationStillCurrent(app: Context, folder: String, pattern: String, sources: Set<String>): Boolean =
+    private fun destinationStillCurrent(app: Context, folder: String, pattern: String, leftOut: Set<String>): Boolean =
         app.config.run {
             autoBackup && autoBackupFolder == folder && autoBackupFilename == pattern &&
-                autoBackupContactSources == sources
+                autoBackupLeftOut == leftOut
         }
 
     private fun failed(): Result {

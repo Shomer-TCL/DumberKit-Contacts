@@ -1,4 +1,5 @@
 """Black-box Android 11 smoke on the ephemeral CI device, not a handset."""
+import json
 import os
 import re
 import subprocess
@@ -326,6 +327,204 @@ def import_large_vcard_and_scroll_it():
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
 
 
+# Automatic backup: everything on the phone unless the owner unticked it.
+OLD_TICKS = "approved_backup_accounts_v2"  # what 0.1.2 and older saved: only the accounts ticked back then
+PREFS = "shared_prefs/Prefs.xml"
+SHOTS = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "backup-screens")
+
+
+def screenshot(name):
+    os.makedirs(SHOTS, exist_ok=True)
+    with open(os.path.join(SHOTS, name + ".png"), "wb") as out:
+        subprocess.run(("adb", "exec-out", "screencap", "-p"), stdout=out, check=True, timeout=25)
+
+
+def phone_total():
+    return len(rows(content("query", "--uri", "content://com.android.contacts/raw_contacts", "--projection", "_id",
+                            "--where", quoted("deleted=0"))))
+
+
+def number_total():
+    return len(rows(content("query", "--uri", "content://com.android.contacts/data/phones", "--projection", "_id")))
+
+
+def box(node):
+    return tuple(map(int, re.findall(r"-?\d+", node["bounds"])))
+
+
+def move_to(what, wanted, limit=40):
+    """Walk down with the D-pad until the focused view satisfies wanted(focused, all nodes)."""
+    for _ in range(limit):
+        try:
+            nodes = snapshot()
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(0.4)
+            continue
+        if any(wanted(node, nodes) for node in nodes if node.get("focused") == "true"):
+            return nodes
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+    wait_until("D-pad focus on " + what, lambda ui: False, seconds=1)
+
+
+def ticks(nodes):
+    return {node.get("text"): node.get("checked") == "true" for node in resource(nodes, "filter_contact_source_checkbox")}
+
+
+def account_row(start_of_text):
+    def wanted(focused, nodes):
+        left, top, right, bottom = box(focused)
+        if focused.get("resource-id", "").rsplit("/", 1)[-1] != "filter_contact_source_holder":
+            return False
+        return any(node.get("text", "").startswith(start_of_text) and top <= box(node)[1] and box(node)[3] <= bottom
+                   for node in resource(nodes, "filter_contact_source_checkbox"))
+    return wanted
+
+
+def with_id(name):
+    return lambda focused, nodes: focused.get("resource-id", "").endswith(":id/" + name)
+
+
+def confirm_backup_dialog():
+    for _ in range(30):
+        nodes = snapshot()
+        focused = {node.get("resource-id", "").rsplit("/", 1)[-1] for node in nodes if node.get("focused") == "true"}
+        if "button1" in focused:
+            key("DPAD_CENTER")
+            wait_until("the backup dialog to close", lambda ui: not resource(ui, "backup_contacts_folder"))
+            return
+        key("DPAD_RIGHT" if focused & {"button2", "button3"} else "DPAD_DOWN")
+        time.sleep(0.3)
+    wait_until("D-pad focus on the backup dialog's OK", lambda ui: False, seconds=1)
+
+
+def open_app_settings():
+    shell("am", "force-stop", PACKAGE)
+    start("-n", PACKAGE + "/com.shomer.contacts.activities.SettingsActivity")
+    wait_until("the app's settings", lambda ui: any(node.get("focused") == "true" for node in ui) or ui)
+
+
+def backup_sets():
+    return set(shell("find", "/sdcard/", "-name", quoted("*.contacts-set.json")).split())
+
+
+def next_automatic_backup():
+    """The app's own catch-up of a missed backup: closed, no alarm left, last backup long ago, then opened."""
+    before = backup_sets()
+    shell("am", "force-stop", PACKAGE)
+    prefs = re.sub(r'\s*<long name="last_auto_backup_time"[^>]*/>', "", read_prefs())
+    write_prefs(prefs)
+    launcher()
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        made = backup_sets() - before
+        if made:
+            marker, = made
+            names = [part["file"] for part in json.loads(shell("cat", quoted(marker)))["parts"]]
+            folder = os.path.dirname(marker)
+            text = "".join(adb("exec-out", "cat", folder + "/" + name) + "\r\n" for name in names)
+            print("automatic backup:", folder, names, text.count("BEGIN:VCARD"), "contacts", flush=True)
+            return text
+        time.sleep(2)
+    print(shell("dumpsys", "jobscheduler", PACKAGE)[-2500:])
+    print(read_prefs())
+    raise AssertionError("No automatic backup appeared")
+
+
+def read_prefs():
+    return adb("exec-out", "run-as", PACKAGE, "cat", PREFS)
+
+
+def write_prefs(xml):
+    subprocess.run(("adb", "shell", f"run-as {PACKAGE} sh -c 'cat > {PREFS}'"), input=xml, text=True, check=True, timeout=25)
+    assert read_prefs().strip() == xml.strip()
+
+
+def add_contact_in_new_account(name, number):
+    uri = "content://com.android.contacts/raw_contacts"
+    content("insert", "--uri", uri, "--bind", "account_name:s:NewBook", "--bind", "account_type:s:org.example.newbook")
+    found = rows(content("query", "--uri", uri, "--projection", "_id", "--where", quoted("account_name='NewBook'")))
+    raw = re.search(r"_id=(\d+)", found[-1]).group(1)
+    for kind, value in (("name", name), ("phone_v2", number)):
+        content("insert", "--uri", "content://com.android.contacts/data", "--bind", "raw_contact_id:i:" + raw,
+                "--bind", "mimetype:s:vnd.android.cursor.item/" + kind, "--bind", "data1:s:" + value)
+
+
+def automatic_backup_saves_everything():
+    adb("root")
+    adb("wait-for-device")
+    shell("wm", "size", "240x320")
+    shell("wm", "density", "120")
+
+    # Turned on the way an owner does it: every account is ticked without touching the list.
+    open_app_settings()
+    move_to("Enable automatic backups", with_id("settings_enable_automatic_backups_holder"), 60)
+    key("DPAD_CENTER")
+    wait_until("the backup dialog", lambda ui: resource(ui, "backup_contacts_folder"))
+    seen = {}
+    for _ in range(12):
+        seen.update(ticks(snapshot()))
+        screenshot("dialog-%d" % len(seen))
+        key("DPAD_DOWN")
+        time.sleep(0.3)
+        if any("Phone storage" in text for text in seen):
+            break
+    assert any("Phone storage" in text for text in seen) and all(seen.values()), seen
+    print("ticked by default:", seen, flush=True)
+    confirm_backup_dialog()
+    wait_until("the saved backup setting", lambda ui: "auto_backup" in read_prefs(), seconds=10)
+
+    # A phone set up by an older version: only the MediaTek "Phone" account was ticked, not the imported contacts.
+    shell("am", "force-stop", PACKAGE)
+    name, kind = MTK_LOCAL
+    old = f'<set name="{OLD_TICKS}"><string>raw:v1:{len(name)}:{name}:{kind}</string></set>'
+    prefs = re.sub(r'\s*<set name="backup_left_out_accounts_v3"\s*/>', "", read_prefs())
+    assert "backup_left_out" not in prefs, prefs
+    write_prefs(prefs.replace("</map>", old + "\n</map>"))
+    total = phone_total()
+    assert total > IMPORT_COUNT, total
+    saved = next_automatic_backup()
+    assert saved.count("BEGIN:VCARD") == total, (saved.count("BEGIN:VCARD"), total)
+    assert all(f"Aaa{i:02d}" in saved for i in range(1, IMPORT_COUNT + 1))
+    print(f"PASS: with the old ticks, automatic backup saved all {total} contacts, imported ones included", flush=True)
+
+    # An account that shows up later is saved on its own.
+    add_contact_in_new_account("LaterFixture", "2025550188")
+    assert phone_total() == total + 1
+    everything = next_automatic_backup()
+    assert everything.count("BEGIN:VCARD") == total + 1 and "LaterFixture" in everything
+    print("PASS: a new account was saved without choosing it", flush=True)
+
+    # Leaving one out is still possible, and only that one goes.
+    open_app_settings()
+    move_to("Manage automatic backups", with_id("settings_manage_automatic_backups_holder"), 60)
+    key("DPAD_CENTER")
+    wait_until("the backup dialog", lambda ui: resource(ui, "backup_contacts_folder"))
+    move_to("the NewBook account", account_row("NewBook"))
+    key("DPAD_CENTER")
+    wait_until("NewBook unticked", lambda ui: any(
+        text.startswith("NewBook") and not on for text, on in ticks(ui).items()), seconds=10)
+    screenshot("left-out")
+    confirm_backup_dialog()
+    without = next_automatic_backup()
+    assert without.count("BEGIN:VCARD") == total and "LaterFixture" not in without, without.count("BEGIN:VCARD")
+    print("PASS: an unticked account is left out, the rest is saved", flush=True)
+
+    # Restore the full backup onto an emptied phone book.
+    numbers = number_total()
+    shell("am", "force-stop", PACKAGE)
+    content("delete", "--uri", quoted("content://com.android.contacts/raw_contacts?caller_is_syncadapter=true"),
+            "--where", quoted("_id>0"))
+    assert phone_total() == 0
+    shell("wm", "size", "reset")
+    shell("wm", "density", "reset")
+    import_vcard("shomer-ci-restore.vcf", everything, "", total + 1, 240)
+    assert number_total() == numbers, (number_total(), numbers)
+    press_dialog_button("restore status")
+    shell("am", "force-stop", PACKAGE)
+    print(f"PASS: the automatic backup restored all {total + 1} contacts and {numbers} numbers", flush=True)
+
+
 def main():
     assert_installed()
     hide_soft_keyboard()
@@ -380,6 +579,7 @@ def main():
     wait_until("persisted synthetic contact after process restart", lambda ui: has_text(ui, NAME))
     print("PASS: installed Contacts, saved a synthetic contact, restarted the app and found the saved row", flush=True)
     import_vcard_and_find_it()
+    automatic_backup_saves_everything()
     import_large_vcard_and_scroll_it()
 
 

@@ -23,7 +23,6 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
     private val config = activity.config
     private var backupFolder = config.autoBackupFolder
     private var contactSources = mutableListOf<ContactSource>()
-    private var selectedContactSources = config.autoBackupContactSources
     private var contacts = ArrayList<Contact>()
     private var isContactSourcesReady = false
     private var isContactsReady = false
@@ -93,7 +92,11 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
                                     return@setOnClickListener
                                 }
 
-                                config.autoBackupContactSources = selectedSources.map(ExportAccounts::key).toSet()
+                                config.autoBackupLeftOut = ExportAccounts.leftOut(
+                                    listed = contactSources.map(ExportAccounts::key).toSet(),
+                                    ticked = selectedSources.map(ExportAccounts::key).toSet(),
+                                    before = config.autoBackupLeftOut,
+                                )
 
                                 ensureBackgroundThread {
                                     config.apply {
@@ -133,8 +136,9 @@ class ManageAutoBackupsDialog(private val activity: SimpleActivity, onSuccess: (
         contactSources.clear()
         contactSources.addAll(contactSourcesWithCount)
 
+        val ticked = contactSourcesWithCount.map(ExportAccounts::key) - config.autoBackupLeftOut
         activity.runOnUiThread {
-            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, selectedContactSources.toList(), exactOnly = true)
+            binding.backupContactSourcesList.adapter = FilterContactSourcesAdapter(activity, contactSourcesWithCount, ticked, exactOnly = true)
         }
     }
 

@@ -15,6 +15,15 @@ class AutomaticBackupPlanTest {
         org.junit.Assert.assertTrue(AutomaticBackupPlan.needsScheduling(existingAlarmToken = false))
     }
 
+    @Test fun onlyUntickedAccountsAreLeftOutSoNewOnesAreSaved() {
+        val phone = ExportAccounts.key("Phone", "Local Phone Account")
+        val imported = ExportAccounts.key(null, null)
+        val gone = ExportAccounts.key("Old", "sync")
+        assertEquals(emptySet<String>(), ExportAccounts.leftOut(setOf(phone, imported), setOf(phone, imported), emptySet()))
+        assertEquals(setOf(phone, gone), ExportAccounts.leftOut(setOf(phone, imported), setOf(imported), setOf(gone)))
+        assertEquals(setOf(gone), ExportAccounts.leftOut(setOf(phone), setOf(phone), setOf(phone, gone)))
+    }
+
     @get:Rule val directory = TemporaryFolder()
 
     @Test fun nextBackupUsesSixOClockNotTheCurrentMinutesAndSeconds() {

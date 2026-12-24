@@ -12,7 +12,7 @@
     <string name="contacts_import_preparation_canceled">Copy canceled. No contacts were changed.</string>
     <item name="dpad_no_touch_installed" type="id" />
     <item name="dpad_contact_binding" type="id" />
-    <string name="contacts_backup_reselect_accounts">Automatic backups: choose accounts again</string>
+    <string name="contacts_backup_saves_everything">Saves all contacts, new ones too. Untick what to leave out:</string>
     <string name="contacts_backup_retry_settings">Automatic backups: last backup failed</string>
     <string name="contacts_searching">Searching contacts…</string>
     <string name="contacts_search_try_again">Search is busy. Try typing again.</string>
