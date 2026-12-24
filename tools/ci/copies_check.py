@@ -6,6 +6,7 @@ Everything goes through adb, so it runs on any build, also on the one people hav
 import itertools
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -270,11 +271,28 @@ def saved_for_the_caller():
 def picked():
     sh("logcat -c")
     enter("pick")
-    walk_to("Aaron", *["DPAD_DOWN"] * 6)
+    # Other tests import hundreds of contacts before this one; Aaron is not
+    # necessarily among the first visible rows. Select the first actual visible
+    # provider contact, then confirm that exact contact is returned to the caller.
+    names = {line.split("display_name=", 1)[1] for line in
+             sh("content query --uri content://com.android.contacts/contacts --projection display_name").splitlines()
+             if "display_name=" in line}
+    expected = None
+    for _ in range(10):
+        texts, _ = screen()
+        expected = next((name for name in texts if name in names), None)
+        if expected:
+            break
+        time.sleep(0.7)
+    assert expected, f"No visible provider contact: {texts}"
+    walk_to(expected, *["DPAD_DOWN"] * 6)
     press("DPAD_CENTER")
     got = told_the_caller()
     assert len(got) == 1 and got[0][0] == "-1" and got[0][1].startswith("content://"), got
     assert top().startswith("test.caller/"), top()
+    returned = sh("content query --uri " + shlex.quote(got[0][1]) + " --projection display_name")
+    assert any(line.split("display_name=", 1)[1] == expected for line in returned.splitlines()
+               if "display_name=" in line), (expected, returned)
 
 
 def pick_interrupted():

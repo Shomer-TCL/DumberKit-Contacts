@@ -149,6 +149,14 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         if (freshPress) tabFocusRequest.cancel()
         val focused = currentFocus
         val list = getCurrentFragment()?.getListView()
+        // The toolbar's search action can retain focus when Android's directional
+        // search does not enter the pager. Move explicitly to the visible picker
+        // list, without stealing focus before its rows are available.
+        if (isSelectContactIntent && event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && binding.insertEditMenu.hasFocus() &&
+            getCurrentFragment()?.focusContent(0) == true) {
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && focused != null && list != null && list.findContainingItemView(focused) != null) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
