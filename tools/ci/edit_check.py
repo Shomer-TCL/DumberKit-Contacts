@@ -230,6 +230,25 @@ def add_field(title):
     tap(title, text(title))
 
 
+IM = r"Instant messaging \(IM\)"
+
+
+def add_im():
+    """A form doesn't offer an IM address until it is turned on, by the menu, among the fields to show."""
+    key("MENU")
+    tap("Add field", text("Add field"))
+    offered = [n["text"] for n in ui() if n.get("text")]
+    need("Phone numbers" in offered and not text(IM)(ui()), f"at first Add field has no IM: {offered}")
+    key("BACK")
+    key("MENU")
+    tap("the fields to show", text("Manage shown contact fields"))
+    tap("the box for IM", text(IM))
+    shot("im-turned-on")
+    need(any(n["checked"] == "true" for n in text(IM)(ui())), "the box for IM is on")
+    tap("OK", text("(?i)OK"))
+    add_field(IM)
+
+
 def change(what, raw, given):
     was, was_head = rows(f"raw_contact_id={raw}"), head(raw)
     open_form(raw)
@@ -335,6 +354,20 @@ def a_new_contact():
     sh("cmd uimode night no")
 
 
+def a_new_contact_with_im():
+    """The same steps to a first IM in 0.1.4, in a new contact, as its form crashes on one that is there."""
+    sh(f"am force-stop {PKG}; logcat -b crash -c")
+    sh(f"am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact -p {PKG}")
+    on_first_name("")
+    write("Ira")
+    add_im()
+    write("ira.im")
+    shot("filled-im")
+    save()
+    saved = sh(f"content query --uri {DATA} --projection mimetype:data1 --where \"display_name='Ira'\"")
+    need("item/im, data1=ira.im" in saved and not crashes(), f"a new contact with an IM is saved: {saved.splitlines()}")
+
+
 def an_old_contact_being_changed(raw, given):
     open_form(raw)
     on_first_name(given)
@@ -372,11 +405,13 @@ for what, (raw, given) in people.items():
     each(what, change, what, raw, given)
 each("typing in a new contact", a_new_contact)
 each("typing in a contact that is there", an_old_contact_being_changed, people["everything"][0], "EverettX")
-if not OLD:
+if OLD:
+    each("a first IM in a new contact", a_new_contact_with_im)
+else:
     raw = people["no number"][0]
     each("a first number", fill, raw, "OlgaX", "a contact without a number gets one", to_number, "phone_v2", "2025550151")
     each("a first email", fill, raw, "OlgaX", "and an email", lambda: add_field("Emails"), "email_v2", "olga@example.com")
-    each("a first IM", fill, raw, "OlgaX", "and an IM address", lambda: add_field(r"Instant messaging \(IM\)"), "im", "olga.im")
+    each("a first IM", fill, raw, "OlgaX", "and an IM address", add_im, "im", "olga.im")
 print(f"{RUN}: {len(problems)} problem(s)")
 for problem in problems:
     print(" -", problem)
