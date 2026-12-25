@@ -6,10 +6,12 @@ event: there the crash itself is what must be seen.
 import os
 import re
 import shlex
+import struct
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zlib
 
 APK, OLD = sys.argv[1], sys.argv[2:] == ["old"]
 RUN = "old" if OLD else "new"
@@ -108,8 +110,32 @@ def rows(where):
     return sorted(re.sub(r"^Row: \d+ ", "", line) for line in out.splitlines() if line.startswith("Row"))
 
 
+def sql(line):
+    return sh("sqlite3 /data/data/com.android.providers.contacts/databases/contacts2.db " + shlex.quote(line)).strip()
+
+
+def face():
+    """A small picture: 96 by 96, red."""
+    piece = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + piece(b"IHDR", struct.pack(">IIBBBBB", 96, 96, 8, 2, 0, 0, 0))
+            + piece(b"IDAT", zlib.compress((b"\0" + b"\xc0\x20\x20" * 96) * 96)) + piece(b"IEND", b""))
+
+
+def give_picture(raw):
+    """Straight into Android's own table, because adb's "content" can't hand over a picture."""
+    kind = "vnd.android.cursor.item/photo"
+    out = sql(f"insert or ignore into mimetypes(mimetype) values('{kind}'); insert into data(mimetype_id, raw_contact_id, is_primary, is_super_primary, data15) "
+              f"values((select _id from mimetypes where mimetype='{kind}'), {raw}, 1, 1, X'{face().hex()}'); "
+              f"update contacts set photo_id=(select max(_id) from data where raw_contact_id={raw}) where _id=(select contact_id from raw_contacts where _id={raw});")
+    assert not out, out
+
+
+def picture(raw):
+    return sql(f"select hex(data15) from data where raw_contact_id={raw} and data15 is not null;")
+
+
 def head(raw):
-    return sh(f"content query --uri {RAW} --projection starred:custom_ringtone:send_to_voicemail:account_type:account_name:deleted --where _id={raw}").strip()
+    return picture(raw) + " " + sh(f"content query --uri {RAW} --projection starred:custom_ringtone:send_to_voicemail:account_type:account_name:deleted --where _id={raw}").strip()
 
 
 def insert(uri, **columns):
@@ -149,7 +175,7 @@ def make_contacts():
         ("sip_address", {"data1": "everett@sip.example.com", "data2": 1}), ("group_membership", {"data1": group}),
         ("vnd.android.cursor.item/vnd.example.other", {"data1": "another app's own row"}),
         data3="Everything", data4="Dr", data5="Middle", data6="Jr")
-    sh(f"screencap -p /sdcard/face.png; content write --uri {RAW}/{everything}/display_photo < /sdcard/face.png")
+    give_picture(everything)
     sh(f"content update --uri {RAW} --bind starred:i:1 --bind custom_ringtone:s:content://settings/system/ringtone --bind send_to_voicemail:i:1 --where _id={everything}")
     people = {
         "only a number": (person("Nora", number("2025550121")), "Nora"),
@@ -160,7 +186,7 @@ def make_contacts():
     }
     time.sleep(4)
     before = rows(f"raw_contact_id={everything}")
-    assert any("item/photo" in row and "data14=NULL" not in row for row in before), before
+    assert len(before) == 19 and picture(everything) == face().hex().upper(), (before, picture(everything))
     return people
 
 
@@ -321,6 +347,10 @@ def each(what, action, *args):
         need(False, f"{what}: {type(error).__name__}: {error}"[:1500])
 
 
+subprocess.run(("adb", "root"), check=True, timeout=60)
+time.sleep(4)
+subprocess.run(("adb", "wait-for-device"), check=True, timeout=60)
+assert sh("id -u").strip() == "0", "adb is not root"
 sh("pm uninstall com.shomer.contacts; settings put secure show_ime_with_hard_keyboard 0")
 for ime in sh("ime list -s").split():
     sh("ime disable " + ime)
