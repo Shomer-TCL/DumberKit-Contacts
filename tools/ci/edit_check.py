@@ -41,13 +41,7 @@ def shot(name):
 
 
 def ui():
-    for _ in range(5):
-        sh("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml")
-        try:
-            return [n.attrib for n in ET.fromstring(sh("cat /sdcard/w.xml")).iter("node")]
-        except ET.ParseError:
-            time.sleep(1)
-    return []
+    return [n.attrib for n in tree().iter("node")]
 
 
 def by_id(nodes, name):
@@ -68,17 +62,31 @@ def until(what, condition, seconds=30):
     raise AssertionError(f"timed out: {what}; in front {front()}; on the screen: {[n['text'] for n in ui() if n.get('text')]}; crash: {crashes()[:600]}")
 
 
-def tap(what, find):
-    """Goes down with the keys while it is still below the edge of the small screen."""
-    def look():
-        node = next(iter(find(ui())), None)
-        if node is None:
-            sh("input keyevent KEYCODE_DPAD_DOWN")
-        return node
-    node = until(what, look)
-    left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
-    sh(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
-    time.sleep(1)
+def tree():
+    for _ in range(5):
+        sh("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml")
+        try:
+            return ET.fromstring(sh("cat /sdcard/w.xml"))
+        except ET.ParseError:
+            time.sleep(1)
+    return ET.Element("nothing")
+
+
+def tap(what, find, steps=25):
+    """Goes to it with the keys, down and up again, and presses OK: the phone has no touch screen to speak of."""
+    seen = []
+    for step in range(2 * steps):
+        at = next((n for n in tree().iter("node") if n.get("focused") == "true"), None)
+        if at is not None and at.get("class", "").endswith("ListView"):   # the ring is on the list, the row is the selected one
+            at = next((n for n in at.iter("node") if n.get("selected") == "true"), None)
+        inside = [n.attrib for n in at.iter("node")] if at is not None else []
+        if find(inside):
+            key("DPAD_CENTER")
+            time.sleep(1)
+            return
+        seen.append(" ".join(n["text"] for n in inside if n.get("text")))
+        key("DPAD_DOWN" if step < steps else "DPAD_UP")
+    raise AssertionError(f"the keys don't reach {what}: {seen}; in front {front()}; crash: {crashes()[:600]}")
 
 
 def text(pattern):
