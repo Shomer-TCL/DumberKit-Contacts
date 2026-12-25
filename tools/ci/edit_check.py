@@ -85,7 +85,9 @@ def tap(what, find, steps=25):
             time.sleep(1)
             return
         seen.append(" ".join(n["text"] for n in inside if n.get("text")))
-        key("DPAD_DOWN" if step < steps else "DPAD_UP")
+        # Two buttons side by side at the end: the key down stays on the first, the key to the right goes to the other.
+        stuck = len(seen) > 1 and seen[-1] and seen[-1] == seen[-2] and step % 2
+        key("DPAD_RIGHT" if stuck else "DPAD_DOWN" if step < steps else "DPAD_UP")
     raise AssertionError(f"the keys don't reach {what}: {seen}; in front {front()}; crash: {crashes()[:600]}")
 
 
