@@ -143,6 +143,7 @@ import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.findDuplicatesOfContact
+import com.shomer.contacts.helpers.firstRow
 import com.shomer.contacts.helpers.ContactsChanges
 import com.shomer.contacts.adapters.AutoCompleteTextViewAdapter
 import com.shomer.contacts.databinding.ActivityEditContactBinding
@@ -1566,14 +1567,14 @@ open class EditContactActivity : ContactActivity() {
 
     private fun setupTypePickers() {
         if (contact!!.phoneNumbers.isEmpty()) {
-            val numberHolder = ItemEditPhoneNumberBinding.bind(binding.contactNumbersHolder.getChildAt(0))
+            val numberHolder = ItemEditPhoneNumberBinding.bind(binding.contactNumbersHolder.firstRow { ItemEditPhoneNumberBinding.inflate(layoutInflater, it, false).root })
             numberHolder.contactNumberType.apply {
                 setupPhoneNumberTypePicker(this, DEFAULT_PHONE_NUMBER_TYPE, "")
             }
         }
 
         if (contact!!.emails.isEmpty()) {
-            val emailHolder = ItemEditEmailBinding.bind(binding.contactEmailsHolder.getChildAt(0))
+            val emailHolder = ItemEditEmailBinding.bind(binding.contactEmailsHolder.firstRow { ItemEditEmailBinding.inflate(layoutInflater, it, false).root })
             emailHolder.contactEmailType.apply {
                 setupEmailTypePicker(this, DEFAULT_EMAIL_TYPE, "")
             }
@@ -1584,14 +1585,14 @@ open class EditContactActivity : ContactActivity() {
         }
 
         if (contact!!.IMs.isEmpty()) {
-            val IMHolder = ItemEditImBinding.bind(binding.contactImsHolder.getChildAt(0))
+            val IMHolder = ItemEditImBinding.bind(binding.contactImsHolder.firstRow { ItemEditImBinding.inflate(layoutInflater, it, false).root })
             IMHolder.contactImType.apply {
                 setupIMTypePicker(this, DEFAULT_IM_TYPE, "")
             }
         }
 
         if (contact!!.events.isEmpty()) {
-            val eventHolder = ItemEventBinding.bind(binding.contactEventsHolder.getChildAt(0))
+            val eventHolder = ItemEventBinding.bind(binding.contactEventsHolder.firstRow { ItemEventBinding.inflate(layoutInflater, it, false).root })
             eventHolder.apply {
                 setupEventTypePicker(this)
             }
