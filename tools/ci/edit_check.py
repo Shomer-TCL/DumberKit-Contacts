@@ -388,9 +388,12 @@ def each(what, action, *args):
         need(False, f"{what}: {type(error).__name__}: {error}"[:1500])
 
 
-subprocess.run(("adb", "root"), check=True, timeout=60)
-time.sleep(4)
-subprocess.run(("adb", "wait-for-device"), check=True, timeout=60)
+for _ in range(6):   # just after the start the emulator's adb may drop the connection once
+    subprocess.run(("adb", "root"), timeout=60)
+    time.sleep(4)
+    subprocess.run(("adb", "wait-for-device"), check=True, timeout=60)
+    if subprocess.run(("adb", "shell", "id -u"), text=True, stdout=subprocess.PIPE, timeout=60).stdout.strip() == "0":
+        break
 assert sh("id -u").strip() == "0", "adb is not root"
 sh("pm uninstall com.shomer.contacts; settings put secure show_ime_with_hard_keyboard 0")
 for ime in sh("ime list -s").split():
