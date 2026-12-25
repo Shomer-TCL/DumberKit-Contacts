@@ -53,14 +53,24 @@ if [[ -n ${SHOMER_OLD_APK:-} ]]; then
   exit 0
 fi
 
+# Changing contacts: 0.1.4 as published, then this build made as it is released, on the same phone.
+if [[ -n ${SHOMER_EDIT_OLD:-} ]]; then
+  adb shell wm size 240x320; adb shell wm density 120
+  failed=0
+  python3 tools/ci/edit_check.py "$SHOMER_EDIT_OLD" old || failed=1
+  python3 tools/ci/edit_check.py "$SHOMER_EDIT_NEW" || failed=1
+  exit "$failed"
+fi
+
 shopt -s nullglob
 apks=(app/build/outputs/apk/foss/debug/*.apk)
 (( ${#apks[@]} == 1 ))
 adb install -g "${apks[0]}"
-# both checks always run, whatever the first one says
+# all checks always run, whatever the first one says
 failed=0
 python3 tools/ci/android_smoke.py || failed=1
 adb shell wm size 240x320; adb shell wm density 120
 bash tools/ci/caller/build.sh "$RUNNER_TEMP/caller.apk"
 python3 tools/ci/copies_check.py "${apks[0]}" "$RUNNER_TEMP/caller.apk" || failed=1
+python3 tools/ci/edit_check.py "${apks[0]}" || failed=1
 exit "$failed"

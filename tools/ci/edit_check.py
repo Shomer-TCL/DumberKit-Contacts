@@ -1,0 +1,345 @@
+"""Changes contacts that are already on the phone, and one that is being made, and compares everything Android has about them.
+
+edit_check.py <contacts.apk> [old]. "old" is for 0.1.4, whose form crashes on a contact without a number, email, IM or
+event: there the crash itself is what must be seen.
+"""
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+APK, OLD = sys.argv[1], sys.argv[2:] == ["old"]
+RUN = "old" if OLD else "new"
+SHOTS = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "edit")
+os.makedirs(SHOTS, exist_ok=True)
+RAW, DATA, ALL = ("content://com.android.contacts/" + t for t in ("raw_contacts", "data", "contacts"))
+problems = []
+
+
+def sh(line):
+    return subprocess.run(("adb", "shell", line), text=True, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+
+def key(name):
+    sh("input keyevent KEYCODE_" + name)
+    time.sleep(0.5)
+
+
+def write(text):
+    sh("input text " + text)
+    time.sleep(1)
+
+
+def shot(name):
+    with open(os.path.join(SHOTS, f"{RUN}-{name}.png"), "wb") as picture:
+        picture.write(subprocess.check_output(("adb", "exec-out", "screencap", "-p"), timeout=30))
+
+
+def ui():
+    for _ in range(5):
+        sh("rm -f /sdcard/w.xml; uiautomator dump /sdcard/w.xml")
+        try:
+            return [n.attrib for n in ET.fromstring(sh("cat /sdcard/w.xml")).iter("node")]
+        except ET.ParseError:
+            time.sleep(1)
+    return []
+
+
+def by_id(nodes, name):
+    return [n for n in nodes if n.get("resource-id", "").endswith(":id/" + name)]
+
+
+def values(name):
+    return [n["text"] for n in by_id(ui(), name)]
+
+
+def until(what, condition, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        found = condition()
+        if found:
+            return found
+        time.sleep(0.5)
+    raise AssertionError(f"timed out: {what}; in front {front()}; on the screen: {[n['text'] for n in ui() if n.get('text')]}; crash: {crashes()[:600]}")
+
+
+def tap(what, find):
+    """Goes down with the keys while it is still below the edge of the small screen."""
+    def look():
+        node = next(iter(find(ui())), None)
+        if node is None:
+            sh("input keyevent KEYCODE_DPAD_DOWN")
+        return node
+    node = until(what, look)
+    left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+    sh(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+    time.sleep(1)
+
+
+def text(pattern):
+    return lambda nodes: [n for n in nodes if re.fullmatch(pattern, n.get("text", ""))]
+
+
+def front():
+    return " ".join(re.findall(r"mResumedActivity: ActivityRecord\{\S+ u\d+ (\S+)", sh("dumpsys activity activities")))
+
+
+def crashes():
+    out = sh("logcat -b crash -d -v raw")
+    return out[out.index("FATAL"):] if "FATAL" in out and PKG in out else ""
+
+
+def need(good, what):
+    print(("PASS: " if good else "FAIL: ") + what, flush=True)
+    if not good:
+        problems.append(what)
+        shot(f"fail-{len(problems)}")
+
+
+# ---- what Android has -----------------------------------------------------------------------------------------------
+
+def rows(where):
+    """Every row of a contact, with all its columns, but not the picture's bytes."""
+    columns = ":".join(["mimetype"] + [f"data{i}" for i in range(1, 15)] + ["is_primary", "is_super_primary"])
+    out = sh(f"content query --uri {DATA} --projection {columns} --where {shlex.quote(where)}")
+    return sorted(re.sub(r"^Row: \d+ ", "", line) for line in out.splitlines() if line.startswith("Row"))
+
+
+def head(raw):
+    return sh(f"content query --uri {RAW} --projection starred:custom_ringtone:send_to_voicemail:account_type:account_name:deleted --where _id={raw}").strip()
+
+
+def insert(uri, **columns):
+    binds = " ".join("--bind " + shlex.quote(f"{name}:{'i' if isinstance(value, int) else 's'}:{value}") for name, value in columns.items())
+    out = sh(f"content insert --uri {uri} {binds}")
+    assert "Error" not in out and "Exception" not in out, out
+
+
+def last(uri):
+    return max(map(int, re.findall(r"_id=(\d+)", sh(f"content query --uri {uri} --projection _id"))))
+
+
+def person(given, *items, **name):
+    sh(f"content insert --uri {RAW} --bind account_type:n: --bind account_name:n:")
+    raw = last(RAW)
+    for kind, columns in (("name", {"data2": given, **name}), *items):
+        kind = kind if "/" in kind else "vnd.android.cursor.item/" + kind
+        insert(DATA, raw_contact_id=raw, mimetype=kind, **columns)
+    return raw
+
+
+def number(value, **more):
+    return "phone_v2", {"data1": value, "data2": 2, **more}
+
+
+def make_contacts():
+    insert("content://com.android.contacts/groups", title="Cousins")
+    group = last("content://com.android.contacts/groups")
+    everything = person(
+        "Everett", number("+12025550131", is_primary=1, is_super_primary=1), number("2025550132", data2=3), number("2025550133", data2=0, data3="Barn"),
+        ("email_v2", {"data1": "everett@example.com", "data2": 1}), ("email_v2", {"data1": "work@example.com", "data2": 0, "data3": "Shul"}),
+        ("postal-address_v2", {"data4": "5 Main Street", "data7": "Lakewood", "data8": "NJ", "data9": "08701", "data10": "USA", "data2": 1}),
+        ("im", {"data1": "everett.im", "data2": 3, "data5": 3}), ("contact_event", {"data1": "1980-04-05", "data2": 3}),
+        ("contact_event", {"data1": "2004-06-07", "data2": 1}), ("note", {"data1": "Keep this note"}),
+        ("organization", {"data1": "Example Works", "data4": "Baker", "data2": 1}), ("website", {"data1": "example.com/everett", "data2": 7}),
+        ("nickname", {"data1": "Ev", "data2": 1}), ("relation", {"data1": "Sister Name", "data2": 13}),
+        ("sip_address", {"data1": "everett@sip.example.com", "data2": 1}), ("group_membership", {"data1": group}),
+        ("vnd.android.cursor.item/vnd.example.other", {"data1": "another app's own row"}),
+        data3="Everything", data4="Dr", data5="Middle", data6="Jr")
+    sh(f"screencap -p /sdcard/face.png; content write --uri {RAW}/{everything}/display_photo < /sdcard/face.png")
+    sh(f"content update --uri {RAW} --bind starred:i:1 --bind custom_ringtone:s:content://settings/system/ringtone --bind send_to_voicemail:i:1 --where _id={everything}")
+    people = {
+        "only a number": (person("Nora", number("2025550121")), "Nora"),
+        "only an email": (person("Emma", ("email_v2", {"data1": "emma@example.com", "data2": 1})), "Emma"),
+        "no number": (person("Olga", ("postal-address_v2", {"data1": "7 Oak Street", "data2": 1}), ("website", {"data1": "example.org", "data2": 7}),
+                             ("note", {"data1": "No number"})), "Olga"),
+        "everything": (everything, "Everett"),
+    }
+    time.sleep(4)
+    before = rows(f"raw_contact_id={everything}")
+    assert any("item/photo" in row and "data14=NULL" not in row for row in before), before
+    return people
+
+
+# ---- the form -------------------------------------------------------------------------------------------------------
+
+def in_form():
+    return "EditContactActivity" in front()
+
+
+def open_form(raw):
+    """As a user: the contact's page, then Edit contact."""
+    contact = re.search(r"contact_id=(\d+)", sh(f"content query --uri {RAW} --projection contact_id --where _id={raw}"))[1]
+    sh(f"am force-stop {PKG}; logcat -b crash -c")
+    sh(f"am start -W -f 0x10008000 -a android.intent.action.VIEW -d {ALL}/{contact} -p {PKG}")
+    tap("Edit contact", lambda nodes: by_id(nodes, "dpad_row_edit"))
+
+
+def on_first_name(value):
+    until(f"the form with {value}", lambda: in_form() and any(value in ("", n["text"]) and n["focused"] == "true" for n in by_id(ui(), "contact_first_name")))
+    time.sleep(1)
+
+
+def save():
+    key("MENU")
+    tap("Save in the menu", text("Save"))
+    until("the form to close", lambda: not in_form())
+    time.sleep(2)
+
+
+def add_field(title):
+    key("MENU")
+    tap("Add field", text("Add field"))
+    tap(title, text(title))
+
+
+def change(what, raw, given):
+    was, was_head = rows(f"raw_contact_id={raw}"), head(raw)
+    open_form(raw)
+    if OLD and what != "everything":
+        crash = until(f"0.1.4 to crash on a contact with {what}", crashes)
+        shot("crash-" + what.replace(" ", "-"))
+        need("NullPointerException" in crash and "EditContactActivity" in crash and rows(f"raw_contact_id={raw}") == was,
+             f"0.1.4 crashes when a contact with {what} is changed: " + " / ".join(crash.splitlines()[:4])[:400])
+        return
+    on_first_name(given)
+    shot("form-" + what.replace(" ", "-"))
+    key("MOVE_END")
+    write("X")
+    save()
+    now, now_head = rows(f"raw_contact_id={raw}"), head(raw)
+    name = [r for r in now if "item/name," in r]
+    old_name = [r for r in was if "item/name," in r]
+    need(len(name) == 1 and f"data2={given}X," in name[0] and not crashes(), f"a contact with {what}: changed and saved, no crash: {name}")
+    kept = [r for r in was if r not in old_name] == [r for r in now if r not in name]
+    need(kept and now_head == was_head, f"a contact with {what}: everything else is as it was, {len(was) - 1} rows")
+    parts = lambda row: re.findall(r"data[3-9]=([^,]*)", row)
+    need(parts(name[0]) == parts(old_name[0]), f"a contact with {what}: the other parts of the name too: {parts(name[0])}")
+    if not kept or now_head != was_head:
+        print("\n".join(["before:", was_head, *was, "after:", now_head, *now]), flush=True)
+
+
+def fill(raw, given, what, steps, kind, value):
+    """The rows that were not there before: written in, saved, and nothing else changed."""
+    was = rows(f"raw_contact_id={raw}")
+    open_form(raw)
+    on_first_name(given)
+    steps()
+    write(value)
+    shot("filled-" + kind)
+    save()
+    now = rows(f"raw_contact_id={raw}")
+    new = [r for r in now if r not in was]
+    if kind == "phone_v2":
+        new = [re.sub(r"[ ()-]", "", r) for r in new]
+    need(not [r for r in was if r not in now] and len(new) == 1 and kind in new[0] and f"data1={value}," in new[0] and not crashes(),
+         f"{what}: {new}; lost: {[r for r in was if r not in now]}")
+
+
+def to_number():
+    for _ in range(12):
+        key("DPAD_DOWN")
+        if any(n["focused"] == "true" for n in by_id(ui(), "contact_number")):
+            return
+    raise AssertionError(f"the keys reach no number field: {[n['text'] for n in ui()]}")
+
+
+def still(why, given, phone=None):
+    try:
+        until("the form", in_form, 15)
+        time.sleep(3)
+        seen = values("contact_first_name"), values("contact_number")
+        good = seen[0] == [given] and (phone is None or any(phone == re.sub(r"\D", "", shown) for shown in seen[1]))
+    except AssertionError as error:
+        seen, good = str(error)[:300], False
+    if OLD:
+        print(f"SEEN: 0.1.4, {why}: {'kept' if good else 'LOST'}: {seen}", flush=True)
+        shot("typing-" + re.sub(r"\W+", "-", why))
+    else:
+        need(good, f"{why}: what was typed is still there: {seen}")
+
+
+def interruptions(given, phone):
+    key("BACK")
+    until("the question about saving", lambda: text("(?i)Discard edits")(ui()))
+    shot("typing-back")
+    key("BACK")
+    still("Back, then back to the form", given, phone)
+    sh("am start -W -a android.settings.SETTINGS")
+    time.sleep(2)
+    key("BACK")
+    still("another app in front for a moment", given, phone)
+    key("SLEEP")
+    time.sleep(2)
+    key("WAKEUP")
+    sh("wm dismiss-keyguard")
+    still("the phone closed and opened", given, phone)
+    # What a car does when its screen starts and stops.
+    for night in ("yes", "no"):
+        sh(f"cmd uimode night {night}")
+        still(f"night colors {night}", given, phone)
+        if not values("contact_first_name") == [given]:
+            return False
+    return True
+
+
+def a_new_contact():
+    sh(f"am force-stop {PKG}; logcat -b crash -c")
+    sh(f"am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact -p {PKG}")
+    on_first_name("")
+    write("Nathan")
+    to_number()
+    write("2025550141")
+    shot("typing-new")
+    if interruptions("Nathan", "2025550141") or not OLD:
+        save()
+        saved = sh(f"content query --uri {DATA} --projection mimetype:data1 --where \"display_name='Nathan'\"")
+        need("data1=Nathan" in saved and "2025550141" in re.sub(r"\D", "", saved) and not crashes(), f"a new contact is saved: {saved.splitlines()}")
+    sh("cmd uimode night no")
+
+
+def an_old_contact_being_changed(raw, given):
+    open_form(raw)
+    on_first_name(given)
+    key("MOVE_END")
+    write("Typed")
+    interruptions(given + "Typed", None)
+    if not OLD:
+        save()
+        need(any(f"data2={given}Typed," in r for r in rows(f"raw_contact_id={raw}")), "and it is saved")
+    sh("cmd uimode night no")
+
+
+def each(what, action, *args):
+    """Every part says its own result."""
+    try:
+        action(*args)
+    except Exception as error:
+        need(False, f"{what}: {type(error).__name__}: {error}"[:1500])
+
+
+sh("pm uninstall com.shomer.contacts; settings put secure show_ime_with_hard_keyboard 0")
+for ime in sh("ime list -s").split():
+    sh("ime disable " + ime)
+print(subprocess.run(("adb", "install", "-r", "-g", APK), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout)
+installed = sh("pm list packages").split()
+PKG = next(p for p in ("com.shomer.contacts", "com.shomer.contacts.debug") if f"package:{p}" in installed)
+print(RUN, PKG, sh(f"dumpsys package {PKG} | grep -m1 versionName").strip(), flush=True)
+sh(f"content delete --uri '{RAW}?caller_is_syncadapter=true'")
+people = make_contacts()
+for what, (raw, given) in people.items():
+    each(what, change, what, raw, given)
+each("typing in a new contact", a_new_contact)
+each("typing in a contact that is there", an_old_contact_being_changed, people["everything"][0], "EverettX")
+if not OLD:
+    raw = people["no number"][0]
+    each("a first number", fill, raw, "OlgaX", "a contact without a number gets one", to_number, "phone_v2", "2025550151")
+    each("a first email", fill, raw, "OlgaX", "and an email", lambda: add_field("Emails"), "email_v2", "olga@example.com")
+    each("a first IM", fill, raw, "OlgaX", "and an IM address", lambda: add_field(r"Instant messaging \(IM\)"), "im", "olga.im")
+print(f"{RUN}: {len(problems)} problem(s)")
+for problem in problems:
+    print(" -", problem)
+sys.exit(1 if problems else 0)
