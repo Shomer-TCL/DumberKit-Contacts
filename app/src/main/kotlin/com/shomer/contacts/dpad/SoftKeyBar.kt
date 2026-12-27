@@ -1,7 +1,6 @@
 package com.shomer.contacts.dpad
 
 import android.app.Activity
-import android.graphics.Color
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -13,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import com.shomer.contacts.R
+import com.shomer.contacts.theme.shomerLook
 import com.shomer.contacts.activities.EditContactActivity
 import com.shomer.contacts.activities.GroupContactsActivity
 import com.shomer.contacts.activities.MainActivity
@@ -72,7 +72,7 @@ private fun softKeyBar(activity: Activity, left: String, right: String): View {
         this.id = id
         this.text = text
         this.gravity = gravity or Gravity.CENTER_VERTICAL
-        setTextColor(Color.parseColor("#F2F4F7"))
+        setTextColor(activity.shomerLook().barText)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         paint.isFakeBoldText = true
         isSingleLine = true
@@ -80,7 +80,7 @@ private fun softKeyBar(activity: Activity, left: String, right: String): View {
     return LinearLayout(activity).apply {
         id = R.id.dpad_softkey_bar
         orientation = LinearLayout.HORIZONTAL
-        setBackgroundColor(Color.parseColor("#161B22"))
+        setBackgroundColor(activity.shomerLook().bar)
         setPadding((8 * dp).toInt(), (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt())
         minimumHeight = (20 * dp).toInt()
         isFocusable = false

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Shomer modern look (same as Shomer Store 0.2.0): dark slate screen, light text, one blue accent.
-         Only Commons' default theme colors are replaced (color_primary stays: Commons uses it for the launcher icon
-         color). Colors saved by the user win. -->
-    <color name="default_background_color">#FF0B0E13</color>
-    <color name="default_text_color">#FFF2F4F7</color>
-    <color name="default_primary_color">#FF3D8BFF</color>
-    <color name="default_accent_color">#FF3D8BFF</color>
+    <!-- Shomer look, light: creamy page, dark lettering, one blue accent. The dark set with the same names is in
+         values-night. Commons takes its colors from default_* as long as no theme is picked by hand (color_primary
+         stays: Commons uses it for the launcher icon color). -->
+    <color name="default_background_color">#FFF3ECDD</color>
+    <color name="default_text_color">#FF1C222B</color>
+    <color name="default_primary_color">#FF1F5FBF</color>
+    <color name="default_accent_color">#FF1F5FBF</color>
 </resources>

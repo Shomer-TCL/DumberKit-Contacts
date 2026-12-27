@@ -72,7 +72,7 @@
         <activity
             android:screenOrientation="portrait"
             android:name=".activities.MainActivity"
-            android:configChanges="orientation"
+            android:configChanges="orientation|uiMode"
             android:exported="true">
 
             <intent-filter>

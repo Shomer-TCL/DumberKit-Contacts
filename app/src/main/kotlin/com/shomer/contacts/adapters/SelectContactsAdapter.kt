@@ -25,6 +25,7 @@ import com.shomer.contacts.databinding.ItemAddFavoriteWithoutNumberBinding
 import com.shomer.contacts.extensions.config
 
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.theme.shomerLook
 import com.shomer.contacts.helpers.ContactSelection
 
 class SelectContactsAdapter(
@@ -34,7 +35,7 @@ class SelectContactsAdapter(
     RecyclerView.Adapter<SelectContactsAdapter.ViewHolder>() {
     private val selection = ContactSelection(selectedContacts.map { it.id to it.isPrivate() })
     private val config = activity.config
-    private val adjustedPrimaryColor = activity.getProperPrimaryColor()
+    private val adjustedPrimaryColor = activity.shomerLook().match
     private val fontSize = activity.getTextSize()
 
     private val showContactThumbnails = config.showContactThumbnails

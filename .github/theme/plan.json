@@ -1,0 +1,279 @@
+{
+ "setup": [],
+ "screens": [
+  {
+   "name": "list",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.MainActivity",
+   "keys": [
+    "sleep 2"
+   ]
+  },
+  {
+   "name": "list-2",
+   "keys": [
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "menu",
+   "keys": [
+    "1",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "sort",
+   "keys": [
+    "DPAD_CENTER",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "sort-buttons",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "filter",
+   "keys": [
+    "BACK",
+    "1",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_CENTER",
+    "sleep 1",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "topbar",
+   "keys": [
+    "BACK",
+    "DPAD_UP",
+    "DPAD_UP"
+   ]
+  },
+  {
+   "name": "topbar-right",
+   "keys": [
+    "DPAD_RIGHT"
+   ]
+  },
+  {
+   "name": "search",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.MainActivity",
+   "keys": [
+    "sleep 1",
+    "9",
+    "9",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "search-row",
+   "keys": [
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "favorites",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.MainActivity",
+   "keys": [
+    "sleep 1",
+    "DPAD_RIGHT",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "groups",
+   "keys": [
+    "DPAD_RIGHT",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "view",
+   "start": "am start -W -f 0x10008000 -a android.intent.action.VIEW -d content://com.android.contacts/contacts/1 -p com.shomer.contacts",
+   "keys": [
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "view-2",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "view-3",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "view-menu",
+   "keys": [
+    "1",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "new",
+   "start": "am start -W -f 0x10008000 -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact -p com.shomer.contacts",
+   "keys": [
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "new-typed",
+   "keys": [
+    "sh:input text Nathan",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "new-switched",
+   "keys": [
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "new-switched-down",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "new-back",
+   "keys": [
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "new-leave",
+   "keys": [
+    "BACK",
+    "sleep 1",
+    "BACK",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "list-switched",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.MainActivity",
+   "keys": [
+    "sleep 1",
+    "DPAD_DOWN",
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "list-switched-menu",
+   "keys": [
+    "1",
+    "sleep 1",
+    "sh:if [ \"$(settings get secure ui_night_mode)\" = 2 ]; then cmd uimode night no; else cmd uimode night yes; fi",
+    "sleep 3"
+   ]
+  },
+  {
+   "name": "settings",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.SettingsActivity",
+   "keys": [
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "settings-2",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "settings-dialog",
+   "keys": [
+    "DPAD_CENTER",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "settings-3",
+   "keys": [
+    "BACK",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "settings-4",
+   "keys": [
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "theme",
+   "start": "am start -W -f 0x10008000 -n com.shomer.contacts/org.fossify.commons.activities.CustomizationActivity",
+   "keys": [
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "theme-list",
+   "keys": [
+    "DPAD_CENTER",
+    "sleep 1"
+   ]
+  },
+  {
+   "name": "theme-list-2",
+   "keys": [
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "theme-rows",
+   "keys": [
+    "BACK",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN",
+    "DPAD_DOWN"
+   ]
+  }
+ ]
+}

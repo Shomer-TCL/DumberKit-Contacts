@@ -28,6 +28,7 @@ import android.widget.NumberPicker
 import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.extensions.getProperPrimaryColor
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.theme.shomerLook
 
 
 class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: String, val callback: (dateTag: String) -> Unit) {
@@ -90,7 +91,7 @@ class MyDatePickerDialog(val activity: BaseSimpleActivity, val defaultDate: Stri
         activeColumns().forEach { it.applyDpadFocusHighlight() }
         binding.hideYear.applyDpadFocusHighlight()
         if (!activity.isDynamicTheme()) {
-            val backgroundColor = activity.getProperBackgroundColor()
+            val backgroundColor = activity.shomerLook().card
             binding.dialogHolder.setBackgroundColor(backgroundColor)
             binding.datePicker.setBackgroundColor(backgroundColor)
             binding.hideYear.setColors(activity.getProperTextColor(), activity.getProperPrimaryColor(), backgroundColor)

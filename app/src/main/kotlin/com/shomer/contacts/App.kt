@@ -28,7 +28,7 @@ import org.fossify.commons.helpers.SIDELOADING_FALSE
 import org.fossify.commons.activities.CustomizationActivity
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.ignoreTouches
-import com.shomer.contacts.helpers.keepIconColorWithThemes
+import com.shomer.contacts.theme.ShomerTheme
 import com.shomer.contacts.helpers.removeModdedAppWarning
 import com.shomer.contacts.dpad.installSoftKeys
 import com.shomer.contacts.helpers.VCardImportJobs
@@ -47,6 +47,7 @@ class App : FossifyApp() {
         useRedIconByDefault()
         useSystemThemeByDefault()
         dropOldDefaultColors()
+        ShomerTheme.install(this)
         showPhoneNumbersByDefault()
         // Commons calls any build without one of its unused images (removed by the release shrinker) a "fake version"
         // and sends people to its website; this app is built from its own source on purpose
@@ -73,12 +74,7 @@ class App : FossifyApp() {
                 }
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-                // runs inside the screen's own onCreate, before it sets up its themes
-                if (activity is CustomizationActivity) {
-                    activity.keepIconColorWithThemes()
-                }
-            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
 
             override fun onActivityStarted(activity: Activity) {
                 // shown by Commons in the screen's onCreate, see ModdedAppWarning.kt
@@ -126,7 +122,7 @@ class App : FossifyApp() {
     }
 
     /**
-     * The default look is now the Shomer dark slate (shomer_colors.xml). Saved colors that are exactly Commons' old
+     * The default look is the Shomer one (shomer_colors.xml). Saved colors that are exactly Commons' old
      * dark defaults were never picked by hand, so they are dropped once and the new defaults show; others stay.
      */
     private fun dropOldDefaultColors() {

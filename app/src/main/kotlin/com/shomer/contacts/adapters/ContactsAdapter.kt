@@ -41,6 +41,7 @@ import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.activities.ViewContactActivity
 import com.shomer.contacts.dialogs.CreateNewGroupDialog
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.theme.shomerLook
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.editContact
 import com.shomer.contacts.extensions.shareContacts
@@ -493,9 +494,9 @@ class ContactsAdapter(
                 val normalizedFullName = fullName.normalizeString()
                 val normalizedSearchText = textToHighlight.normalizeString()
                 if (normalizedFullName.contains(normalizedSearchText, true)) {
-                    fullName.highlightTextPart(textToHighlight, properPrimaryColor)
+                    fullName.highlightTextPart(textToHighlight, activity.shomerLook().match)
                 } else {
-                    fullName.highlightTextFromNumbers(textToHighlight, properPrimaryColor)
+                    fullName.highlightTextFromNumbers(textToHighlight, activity.shomerLook().match)
                 }
             }
 
@@ -517,7 +518,7 @@ class ContactsAdapter(
                     phoneNumberToUse?.value ?: ""
                 }
                 findViewById<TextView>(org.fossify.commons.R.id.item_contact_number).apply {
-                    text = if (textToHighlight.isEmpty()) numberText else numberText.highlightTextPart(textToHighlight, properPrimaryColor, false, true)
+                    text = if (textToHighlight.isEmpty()) numberText else numberText.highlightTextPart(textToHighlight, activity.shomerLook().match, false, true)
                     setTextColor(textColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
                 }

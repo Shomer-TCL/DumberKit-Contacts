@@ -19,40 +19,27 @@ import org.fossify.commons.extensions.getColoredMaterialStatusBarColor
 import org.fossify.commons.extensions.getContrastColor
 import org.fossify.commons.views.MyAppBarLayout
 import org.fossify.commons.extensions.getProperBackgroundColor
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.normalizeString
 import com.shomer.contacts.R
+import com.shomer.contacts.theme.ShomerFocus
+import com.shomer.contacts.theme.ShomerRing
+import com.shomer.contacts.theme.shomerLook
 
 /**
  * Helpers for keypad / D-pad phones (Qin F21, Dumber Mini, Doov R77 Pro…).
  */
 
-/** Clearly visible highlight for the focused item, used as a View foreground. */
-fun Context.dpadFocusForeground(): Drawable {
-    val primary = getProperPrimaryColor()
-    val strokeWidth = (2 * resources.displayMetrics.density).toInt().coerceAtLeast(2)
-    val focused = GradientDrawable().apply {
-        // Shomer modern focus: a lighter blue-tinted fill, a 2dp accent outline, rounded corners
-        setColor(ColorUtils.setAlphaComponent(primary, 0x30))
-        setStroke(strokeWidth, primary)
-        cornerRadius = 10 * resources.displayMetrics.density
-    }
-
-    return StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), focused)
-        addState(intArrayOf(), ColorDrawable(0))
-    }
-}
+/** 2dp accent outline of the focused item, a View foreground; the fill behind it comes from ShomerFocus. */
+fun Context.dpadFocusForeground(): Drawable = ShomerRing(this)
 
 fun View.applyDpadFocusHighlight() {
     foreground = context.dpadFocusForeground()
@@ -244,7 +231,9 @@ private class DpadFocusRetry(
 /** Light or dark theme for popups/dialogs, following the app's background color (or Material You). */
 fun Context.isDpadDarkTheme(): Boolean = getProperBackgroundColor().getContrastColor() == Color.WHITE
 
-fun Context.dpadPopupTheme(): Int = if (isDpadDarkTheme()) R.style.DpadPopupOverlay_Dark else R.style.DpadPopupOverlay_Light
+fun Context.dpadPopupTheme(): Int = if (shomerLook().shomer) {
+    if (shomerLook().creamy) R.style.ThemeOverlay_Shomer_Light else R.style.ThemeOverlay_Shomer_Dark
+} else if (isDpadDarkTheme()) R.style.DpadPopupOverlay_Dark else R.style.DpadPopupOverlay_Light
 
 /** A popup menu matching the app's light/dark colors (the plain one is always dark). */
 fun Context.dpadPopupMenu(anchor: View) = PopupMenu(ContextThemeWrapper(this, dpadPopupTheme()), anchor)
@@ -317,6 +306,7 @@ fun TextView.makeRoundAddButton(label: String) {
         shape = GradientDrawable.OVAL
         setColor(primary)
     }
+    ShomerFocus.keepOwn(this)
     background = InsetDrawable(circle, (6 * density).toInt())
     foreground = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
