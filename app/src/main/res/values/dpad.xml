@@ -14,8 +14,8 @@
 
     <!-- launcher icon background, a YouTube-like red to tell the app apart from the system Contacts -->
     <color name="dpad_launcher_red">#FF0000</color>
-    <color name="dpad_save_green">#1B6E32</color>
-    <color name="dpad_cancel_red">#B3261E</color>
+    <color name="dpad_save_green">#17652C</color>
+    <color name="dpad_cancel_red">#AE231B</color>
 
     <!-- contact detail -->
     <dimen name="dpad_contact_photo_size">72dp</dimen>
