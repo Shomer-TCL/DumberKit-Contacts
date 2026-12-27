@@ -2,7 +2,6 @@ package com.shomer.contacts.theme
 
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -19,6 +18,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -58,6 +58,7 @@ import org.fossify.commons.helpers.IS_SYSTEM_THEME_ENABLED
 import org.fossify.commons.helpers.PREFS_KEY
 import org.fossify.commons.helpers.PRIMARY_COLOR
 import org.fossify.commons.helpers.TEXT_COLOR
+import org.fossify.commons.helpers.letterBackgroundColors
 import org.fossify.commons.views.MyAppCompatCheckbox
 import org.fossify.commons.views.MyCompatRadioButton
 import org.fossify.commons.views.MyMaterialSwitch
@@ -126,6 +127,9 @@ object ShomerTheme {
         dropFollowedColors(app)
         applyNightMode(app)
 
+        // the circles behind initials let the page shine through: on the creamy one the white letters would fade
+        for (i in letterBackgroundColors.indices) letterBackgroundColors[i] = letterBackgroundColors[i] or 0xFF000000
+
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                 dropFollowedColors(activity)
@@ -143,13 +147,16 @@ object ShomerTheme {
 
             override fun onActivityStarted(activity: Activity) {
                 started.add(activity)
-                if (activity !is BaseSplashActivity) ShomerFocus.attach(activity)
+                if (activity is BaseSplashActivity) return
+                ShomerFocus.attach(activity)
+                watchLook(activity)
             }
 
             override fun onActivityResumed(activity: Activity) {
                 applyOverlay(activity)
                 main.post {
                     checkLook(activity, true)
+                    colorBarIcons(activity)
                     ShomerFocus.refresh()
                 }
             }
@@ -171,16 +178,27 @@ object ShomerTheme {
                 looks.remove(activity)
             }
         })
+    }
 
-        app.registerComponentCallbacks(object : ComponentCallbacks {
-            // screens hear about it after the app does
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                main.post { started.toList().forEach { checkLook(it, false) } }
+    /** A screen that is kept open hears of the phone's new look through its views, after its own colors have changed. */
+    private fun watchLook(activity: Activity) {
+        val decor = activity.window.decorView as? ViewGroup ?: return
+        if (decor.findViewById<View>(R.id.shomer_look_watch) != null) return
+        val watch = object : View(activity) {
+            override fun onConfigurationChanged(newConfig: Configuration?) {
+                main.post { if (activity in started) checkLook(activity, false) }
             }
+        }
+        watch.id = R.id.shomer_look_watch
+        watch.visibility = View.GONE
+        decor.addView(watch, 0, 0)
+    }
 
-            @Deprecated("Deprecated in Java")
-            override fun onLowMemory() {}
-        })
+    /** Dark icons in the phone's own bars on the creamy page; a colored top bar keeps what it asked for. */
+    private fun colorBarIcons(activity: Activity) {
+        if (activity.isDestroyed || activity is CustomizationActivity || activity is BaseSplashActivity) return
+        val look = activity.shomerLook()
+        if (look.shomer) WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightNavigationBars = !look.dark
     }
 
     /** Nothing picked so far (nothing stored, or just the old dark default itself) means Follow system from now on. */
@@ -585,6 +603,9 @@ object ShomerFocus {
 
             val original = view.background
             val padding = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
+            val highlight = view.defaultFocusHighlightEnabled
+            // Android would lay its own grey over the fill
+            view.defaultFocusHighlightEnabled = false
             val fill = ShomerFill(view.context, original)
             view.background = fill
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
@@ -593,6 +614,7 @@ object ShomerFocus {
             if (view is EditText) view.setHintTextColor(ColorUtils.blendARGB(look.focusFill, look.focusText, 0.72f))
             return {
                 unring()
+                view.defaultFocusHighlightEnabled = highlight
                 if (view.background === fill) {
                     val now = Rect(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
                     view.background = original
@@ -608,7 +630,7 @@ object ShomerFocus {
             val ring = object : ShomerRing(view.context, oval) {
                 override val always = true
             }
-            val shown = if (original == null) ring else LayerDrawable(arrayOf(original, ring))
+            val shown = if (original == null || original is RippleDrawable) ring else LayerDrawable(arrayOf(original, ring))
             view.foreground = shown
             return { if (view.foreground === shown) view.foreground = original }
         }
@@ -660,7 +682,7 @@ object ShomerFocus {
                 is TextView -> {
                     val hint = view.hintTextColors
                     if (view !== current && hint != null && !view.hint.isNullOrEmpty() && Color.alpha(hint.defaultColor) != 0xFF) view.setHintTextColor(look.hint)
-                    if (view.isEnabled && view.alpha in 0.45f..0.74f) view.alpha = 0.76f
+                    if (view.isEnabled && view.alpha in 0.35f..0.74f) view.alpha = 0.76f
                 }
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) tidy(view.getChildAt(i))

@@ -181,7 +181,7 @@ class App : FossifyApp() {
             holder.viewTreeObserver.addOnPreDrawListener {
                 val color = themeLabel?.currentTextColor
                 if (color != null) {
-                    labels.filter { it.currentTextColor != color }.forEach { it.setTextColor(color) }
+                    labels.filter { (it.parent as? View)?.isFocused != true && it.currentTextColor != color }.forEach { it.setTextColor(color) }
                 }
                 true
             }

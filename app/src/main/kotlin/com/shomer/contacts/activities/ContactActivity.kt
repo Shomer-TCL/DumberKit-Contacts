@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import android.graphics.Color
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
@@ -61,7 +62,7 @@ abstract class ContactActivity : SimpleActivity() {
 
     override fun onResume() {
         super.onResume()
-        window.insetsController().isAppearanceLightStatusBars = false
+        window.insetsController().isAppearanceLightStatusBars = getProperBackgroundColor().getContrastColor() != Color.WHITE
         window.setNavigationBarAppearance(getProperBackgroundColor())
     }
 

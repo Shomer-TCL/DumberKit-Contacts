@@ -210,18 +210,19 @@
    ]
   },
   {
-   "name": "settings-dialog",
+   "name": "settings-fontsize",
    "keys": [
+    "DPAD_UP",
+    "DPAD_UP",
     "DPAD_CENTER",
+    "sleep 1",
+    "BACK",
     "sleep 1"
    ]
   },
   {
    "name": "settings-3",
    "keys": [
-    "BACK",
-    "DPAD_DOWN",
-    "DPAD_DOWN",
     "DPAD_DOWN",
     "DPAD_DOWN",
     "DPAD_DOWN",
@@ -234,8 +235,6 @@
   {
    "name": "settings-4",
    "keys": [
-    "DPAD_DOWN",
-    "DPAD_DOWN",
     "DPAD_DOWN",
     "DPAD_DOWN",
     "DPAD_DOWN",

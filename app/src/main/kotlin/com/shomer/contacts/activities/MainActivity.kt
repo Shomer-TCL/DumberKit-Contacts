@@ -80,11 +80,12 @@ import com.shomer.contacts.helpers.SearchResultFocus
 import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.helpers.startContactTabIndex
 import com.shomer.contacts.helpers.tabsList
+import com.shomer.contacts.theme.ShomerRecolored
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Arrays
 import java.util.Locale
 
-class MainActivity : SimpleActivity(), RefreshContactsListener {
+class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored {
     private var werePermissionsHandled = false
     private var isFirstResume = true
     private val refreshQueue = RefreshQueue()
@@ -240,15 +241,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             }
         }
 
-        val properPrimaryColor = getProperPrimaryColor()
-        binding.mainTabsHolder.background = ColorDrawable(getProperBackgroundColor())
-        binding.mainTabsHolder.setSelectedTabIndicatorColor(properPrimaryColor)
-        getAllFragments().forEach {
-            it?.setupColors(getProperTextColor(), properPrimaryColor)
-        }
-
-        updateToolbarColors()
-        setupTabColors()
+        updateColors()
 
         val configStartNameWithSurname = config.startNameWithSurname
         if (storedStartNameWithSurname != configStartNameWithSurname) {
@@ -466,6 +459,21 @@ class MainActivity : SimpleActivity(), RefreshContactsListener {
             allowLeavingList = false
         }
     }
+
+    private fun updateColors() {
+        val properPrimaryColor = getProperPrimaryColor()
+        binding.mainTabsHolder.background = ColorDrawable(getProperBackgroundColor())
+        binding.mainTabsHolder.setSelectedTabIndicatorColor(properPrimaryColor)
+        getAllFragments().forEach {
+            it?.setupColors(getProperTextColor(), properPrimaryColor)
+        }
+
+        updateToolbarColors()
+        setupTabColors()
+    }
+
+    /** The phone went from light to dark or back: the list stays where it is, only the colors change. */
+    override fun onShomerLookChanged() = updateColors()
 
     private fun updateToolbarColors() {
         val textColor = getProperTextColor()

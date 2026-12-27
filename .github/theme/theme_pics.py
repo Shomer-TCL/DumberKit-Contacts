@@ -21,7 +21,7 @@ for mode,yn in (('light','no'),('dark','yes')):
         open(f,'wb').write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=60).stdout)
         foc=[l.strip() for l in sh('dumpsys window').splitlines() if 'mCurrentFocus' in l]
         print(mode,s['name'],foc[-1:])
-        if not s.get('other') and pkg not in ' '.join(foc): bad.append(f"{mode} {s['name']}: {foc}")
+        if not s.get('other') and pkg not in ' '.join(foc) and 'PopupWindow' not in ' '.join(foc): bad.append(f"{mode} {s['name']}: {foc}")
     log=sh('logcat -d -b crash'); 
     if pkg in log: bad.append(mode+' CRASH\n'+log[-3000:])
 print('PROBLEMS:' if bad else 'no crash, every screen opened',*bad,sep='\n'); sys.exit(bool(bad))
