@@ -1,4 +1,20 @@
 {
+ "only": [
+  "list",
+  "favorites",
+  "groups",
+  "groups-row",
+  "view",
+  "view-2",
+  "new",
+  "new-typed",
+  "new-switched",
+  "settings",
+  "settings-2",
+  "settings-fontsize",
+  "settings-3",
+  "settings-4"
+ ],
  "setup": [],
  "screens": [
   {
@@ -87,15 +103,24 @@
    "start": "am start -W -f 0x10008000 -n com.shomer.contacts/.activities.MainActivity",
    "keys": [
     "sleep 1",
+    "DPAD_DOWN",
     "DPAD_RIGHT",
-    "sleep 1"
+    "sleep 1",
+    "DPAD_DOWN"
    ]
   },
   {
    "name": "groups",
    "keys": [
     "DPAD_RIGHT",
-    "sleep 1"
+    "sleep 1",
+    "DPAD_DOWN"
+   ]
+  },
+  {
+   "name": "groups-row",
+   "keys": [
+    "DPAD_DOWN"
    ]
   },
   {
