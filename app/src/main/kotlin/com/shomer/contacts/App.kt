@@ -43,6 +43,7 @@ class App : FossifyApp() {
         // every activity, Commons' too: TCL's MenuBar never shows
         com.shomer.contacts.helpers.TclMenuBar.install(this)
         com.shomer.contacts.helpers.OneCopy.install(this)
+        com.shomer.contacts.helpers.MessageKey.install(this)
         VCardImportJobs.get(this).recover()
         useRedIconByDefault()
         useSystemThemeByDefault()

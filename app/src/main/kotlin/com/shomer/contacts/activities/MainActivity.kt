@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.MessageKeyTarget
 import com.shomer.contacts.helpers.getVisibleContacts
 import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
 import com.google.android.material.snackbar.Snackbar
@@ -85,7 +86,7 @@ import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Arrays
 import java.util.Locale
 
-class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored {
+class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored, MessageKeyTarget {
     private var werePermissionsHandled = false
     private var isFirstResume = true
     private val refreshQueue = RefreshQueue()
@@ -853,17 +854,28 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored 
                 }
                 val contact = getFocusedContact() ?: return false
                 if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
-                    val shown = list ?: return false
-                    sendSmsToContact(contact) {
-                        shown === getCurrentFragment()?.getListView() &&
-                            (shown.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.any { it === contact } == true
-                    }
+                    list ?: return false
+                    messageContact(contact)
                 }
                 return true
             }
         }
 
         return false
+    }
+
+    private fun messageContact(contact: Contact) {
+        val shown = getCurrentFragment()?.getListView() ?: return
+        sendSmsToContact(contact) {
+            shown === getCurrentFragment()?.getListView() &&
+                (shown.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.any { it === contact } == true
+        }
+    }
+
+    /** The Messages key: a message to the contact the green key would call. */
+    override fun onMessageKey(): Boolean {
+        messageContact(getFocusedContact() ?: return false)
+        return true
     }
 
     private fun changeViewType() {

@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.MessageKeyTarget
 import com.shomer.contacts.helpers.getContactSourcesWithLocal
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
@@ -43,7 +44,7 @@ import com.shomer.contacts.dpad.pageStep
 import com.shomer.contacts.helpers.*
 import java.util.Locale
 
-open class ViewContactActivity : ContactActivity() {
+open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
     protected open val externalContactEntry = false
     private val loadGeneration = ContactLoadGeneration()
     private val socialRequest = ContactLoadGeneration()
@@ -452,13 +453,7 @@ open class ViewContactActivity : ContactActivity() {
 
                 KeyEvent.KEYCODE_POUND -> {
                     if (!isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) return true
-                    val number = getFocusedPhoneNumberView()?.tag as? String
-                    when {
-                        number != null -> launchSendSMSIntent(number)
-                        binding.contactSendSms.isVisible -> binding.contactSendSms.performClick()
-                        else -> return super.dispatchKeyEvent(event)
-                    }
-                    return true
+                    return messageNumber() || super.dispatchKeyEvent(event)
                 }
 
             }
@@ -466,6 +461,20 @@ open class ViewContactActivity : ContactActivity() {
 
         return super.dispatchKeyEvent(event)
     }
+
+    /** The picked number, else the contact's (asking when there are several without a default). */
+    private fun messageNumber(): Boolean {
+        val number = getFocusedPhoneNumberView()?.tag as? String
+        when {
+            number != null -> launchSendSMSIntent(number)
+            binding.contactSendSms.isVisible -> binding.contactSendSms.performClick()
+            else -> return false
+        }
+        return true
+    }
+
+    /** The Messages key: a message to the number the green key would call. */
+    override fun onMessageKey(): Boolean = contact != null && !binding.contactPhotoBig.isVisible && messageNumber()
 
     private fun getFocusedPhoneNumberView(): View? {
         val focused = currentFocus ?: return null

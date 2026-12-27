@@ -1,5 +1,6 @@
 package com.shomer.contacts.activities
 
+import com.shomer.contacts.helpers.MessageKeyTarget
 import com.shomer.contacts.helpers.getVisibleContacts
 import android.app.Activity
 import android.content.Intent
@@ -41,7 +42,7 @@ import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import com.shomer.contacts.interfaces.RemoveFromGroupListener
 
-class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, RefreshContactsListener {
+class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, RefreshContactsListener, MessageKeyTarget {
     private var allContacts = ArrayList<Contact>()
     private var groupContacts = ArrayList<Contact>()
     private var wasInit = false
@@ -139,9 +140,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
 
                 KeyEvent.KEYCODE_POUND -> if (contact != null) {
                     if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) {
-                        sendSmsToContact(contact) {
-                            (binding.groupContactsList.adapter as? ContactsAdapter)?.contactItems?.any { it === contact } == true
-                        }
+                        messageContact(contact)
                     }
                     return true
                 }
@@ -155,6 +154,16 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun messageContact(contact: Contact) = sendSmsToContact(contact) {
+        (binding.groupContactsList.adapter as? ContactsAdapter)?.contactItems?.any { it === contact } == true
+    }
+
+    /** The Messages key: a message to the contact the green key would call. */
+    override fun onMessageKey(): Boolean {
+        messageContact(getFocusedContact() ?: return false)
+        return true
     }
 
     private fun getFocusedContact(): Contact? {
