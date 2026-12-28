@@ -879,6 +879,16 @@ def seed_imports_for_independent_group(group):
     add_contact(NAME, PHONE)
     add_contact("LaterOnPhone", "2025550177")
     add_contact("LaterFixture", "2025550188", "--bind", "account_name:s:NewBook", "--bind", "account_type:s:org.example.newbook")
+    # The synthetic provider inserts need root, but externally supplied vCards
+    # must arrive with Android's real read-URI grant. As in restore_the_backup,
+    # return to the ordinary shell before the next ACTION_VIEW: root does not
+    # pass this grant, and Contacts correctly refuses the imported URI.
+    adb("unroot")
+    time.sleep(3)
+    adb("wait-for-device")
+    assert shell("id", "-u") == "2000", shell("id")
+    shell("am", "force-stop", PACKAGE)
+    print("Independent import fixture: ordinary shell restored for URI permission grant", flush=True)
     if group == "large-list":
         import_large_vcard_and_scroll_it()
     elif group == "copies-fixture":
