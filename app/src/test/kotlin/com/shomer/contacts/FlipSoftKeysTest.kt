@@ -402,6 +402,86 @@ class FlipSoftKeysTest {
         assertEquals(listOf(merged.value), choices)
     }
 
+    @Test fun addNumberIntentNavigatesFromToolbarToCreateAndExistingRowsAndBack() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.GET_ACCOUNTS)
+        val intent = android.content.Intent(android.content.Intent.ACTION_INSERT_OR_EDIT)
+            .setType("vnd.android.cursor.item/contact")
+            .putExtra(org.fossify.commons.helpers.KEY_PHONE, "2025550199")
+        val controller = Robolectric.buildActivity(com.shomer.contacts.activities.InsertOrEditContactActivity::class.java, intent)
+            .setup()
+        val activity = controller.get()
+        val pager = activity.findViewById<androidx.viewpager.widget.ViewPager>(R.id.view_pager)
+        val contacts = org.fossify.commons.helpers.TAB_CONTACTS
+        pager.adapter = ViewPagerAdapter(activity, arrayListOf(contacts), contacts)
+        val decor = activity.window.decorView
+        fun layout() {
+            decor.measure(View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY))
+            decor.layout(0, 0, 240, 320)
+        }
+        layout()
+        controller.windowFocusChanged(true)
+        val menu = activity.findViewById<View>(R.id.insert_edit_menu)
+        val create = activity.findViewById<View>(R.id.new_contact_holder)
+        val fragment = activity.findViewById<com.shomer.contacts.fragments.ContactsFragment>(R.id.contacts_fragment)
+        val list = fragment.getListView()
+        fun focus(view: View) {
+            assertTrue(view.requestFocusFromTouch())
+            shadowOf(activity).setCurrentFocus(view)
+        }
+        fun press(code: Int) {
+            val time = SystemClock.uptimeMillis()
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, code, 0)))
+            val focusedAfterDown = decor.findFocus()
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, code, 1)))
+            assertEquals(focusedAfterDown, decor.findFocus())
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_UP, code, 0)))
+            assertEquals(focusedAfterDown, decor.findFocus())
+            shadowOf(activity).setCurrentFocus(focusedAfterDown)
+        }
+        assertTrue(create.isFocusable)
+        focus(menu)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue(create.isFocused)
+        // A slow or empty provider must leave Create usable; no invisible row is activated.
+        fragment.setupContactsAdapter(emptyList(), true)
+        layout()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue(create.isFocused)
+        val row = org.fossify.commons.models.contacts.Contact(42, firstName = "Synthetic", contactId = 42)
+        fragment.setupContactsAdapter(listOf(row), true)
+        layout()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        val existing = list.findViewHolderForAdapterPosition(0)?.itemView
+            ?: error("precondition: first synthetic contact is laid out")
+        assertTrue(existing.hasFocus())
+        // The focused contact is the existing-contact target, not the create action.
+        val addAt = SystemClock.uptimeMillis()
+        key(activity, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, addAt)
+        key(activity, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, addAt)
+        val update = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(EditContactActivity::class.java.name, update.component?.className)
+        assertEquals(com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER, update.action)
+        assertEquals("2025550199", update.getStringExtra(org.fossify.commons.helpers.KEY_PHONE))
+        // Robolectric records the external start; simulate focus restoring to the existing row after Back.
+        focus(existing)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertTrue(create.isFocused)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertTrue(menu.hasFocus())
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertTrue(create.isFocused)
+        // Actual Phone intent reaches the internal create editor and preserves the number.
+        val pressedAt = SystemClock.uptimeMillis()
+        key(activity, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, pressedAt)
+        key(activity, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, pressedAt)
+        val editor = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(EditContactActivity::class.java.name, editor.component?.className)
+        assertEquals(android.content.Intent.ACTION_INSERT, editor.action)
+        assertEquals("2025550199", editor.getStringExtra(org.fossify.commons.helpers.KEY_PHONE))
+        controller.pause().stop().destroy()
+    }
+
     @Test fun createFromMailtoOpensOnlyTheInternalEditorWithTheAddressDraft() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.GET_ACCOUNTS)
         val intent = android.content.Intent("com.android.contacts.action.SHOW_OR_CREATE_CONTACT",

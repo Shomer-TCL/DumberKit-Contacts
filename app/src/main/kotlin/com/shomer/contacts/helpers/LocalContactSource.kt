@@ -226,16 +226,21 @@ internal fun Context.getSaveableContactSourcesWithLocal(callback: (ArrayList<Con
  * account-less contacts on MediaTek). Loads every not-hidden source, then filters and merges
  * the same way with [LocalContactSource.shown]. The callback runs on the main thread.
  */
-internal fun Context.getVisibleContacts(callback: (ArrayList<Contact>) -> Unit) {
+internal fun Context.getVisibleContacts(callback: (ArrayList<Contact>) -> Unit) =
+    getVisibleContactsWithSources { rows, _ -> callback(rows) }
+
+/** One source snapshot per provider load, shared with the receiving Contact/Favorites panes. */
+internal fun Context.getVisibleContactsWithSources(callback: (ArrayList<Contact>, List<String>) -> Unit) {
     val app = applicationContext
     ensureBackgroundThread {
         val config = app.baseConfig
         val ignored = HashSet(config.ignoredContactSources)
-        val visible = app.visibleContactSourcesWithLocal().toHashSet()
+        val sources = LocalContactSource.visibleNames(app.contactSourcesWithLocal(), ignored)
+        val visible = sources.toHashSet()
         app.getAllContactsWithLocal(ignored) { all ->
             ensureBackgroundThread {
                 val rows = LocalContactSource.shown(all, visible, config.showOnlyContactsWithNumbers, config.mergeDuplicateContacts)
-                Handler(Looper.getMainLooper()).post { callback(rows) }
+                Handler(Looper.getMainLooper()).post { callback(rows, sources) }
             }
         }
     }

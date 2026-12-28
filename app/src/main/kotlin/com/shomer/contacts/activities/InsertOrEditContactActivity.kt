@@ -1,7 +1,6 @@
 package com.shomer.contacts.activities
 
-import com.shomer.contacts.helpers.getVisibleContacts
-import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
+import com.shomer.contacts.helpers.getVisibleContactsWithSources
 import com.google.android.material.snackbar.Snackbar
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -17,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.doOnLayout
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager.widget.ViewPager
 import org.fossify.commons.databinding.BottomTablayoutItemBinding
 import org.fossify.commons.extensions.*
@@ -27,6 +27,7 @@ import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityInsertEditContactBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
+import com.shomer.contacts.dpad.ContactPress
 import com.shomer.contacts.dpad.installOwnedDpadDialog
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.dpad.GridTabNavigation
@@ -39,6 +40,8 @@ import com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER
 import com.shomer.contacts.helpers.KEY_EMAIL
 import com.shomer.contacts.helpers.KEY_NAME
 import com.shomer.contacts.helpers.focusedAdapterPosition
+import com.shomer.contacts.helpers.applyDpadFocusHighlight
+import com.shomer.contacts.helpers.cancelDpadFocusRetry
 import com.shomer.contacts.helpers.ContactPickerPolicy
 import com.shomer.contacts.helpers.ContactPrefill
 import com.shomer.contacts.helpers.LiveContactPicker
@@ -67,6 +70,8 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private var isResolvingSelection = false
     private val selectionDeadline = ProviderLoadDeadline()
     private val tabFocusRequest = TabFocusRequest()
+    private var verticalPress: ContactPress.Identity? = null
+    private var lastMenuFocus: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +94,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
 
         binding.newContactHolder.beGoneIf(isSelectContactIntent)
+        binding.newContactHolder.applyDpadFocusHighlight()
         binding.selectContactLabel.beGoneIf(isSelectContactIntent)
 
         if (checkAppSideloading()) {
@@ -132,11 +138,17 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) tabFocusRequest.cancel()
+        if (!hasFocus) {
+            tabFocusRequest.cancel()
+            binding.root.cancelDpadFocusRetry()
+        }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) tabFocusRequest.cancel()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            tabFocusRequest.cancel()
+            binding.root.cancelDpadFocusRetry()
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -145,17 +157,56 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
      * (inside a favorites grid only from its first or last column); Up/Down move exactly one row.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val freshPress = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
-        if (freshPress) tabFocusRequest.cancel()
-        val focused = currentFocus
-        val list = getCurrentFragment()?.getListView()
-        // The toolbar's search action can retain focus when Android's directional
-        // search does not enter the pager. Move explicitly to the visible picker
-        // list, without stealing focus before its rows are available.
-        if (isSelectContactIntent && event.action == KeyEvent.ACTION_DOWN &&
-            event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && binding.insertEditMenu.hasFocus() &&
-            getCurrentFragment()?.focusContent(0) == true) {
+        val identity = ContactPress.Identity(event.keyCode, event.downTime, event.deviceId)
+        if (verticalPress == identity) {
+            if (event.action == KeyEvent.ACTION_UP) verticalPress = null
             return true
+        }
+        val freshPress = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
+        if (freshPress) {
+            verticalPress = null
+            tabFocusRequest.cancel()
+            binding.root.cancelDpadFocusRetry()
+        }
+        val focused = currentFocus
+        val fragment = getCurrentFragment()
+        val list = fragment?.getListView()
+        val down = event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+        val up = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
+        val menu = binding.insertEditMenu
+        val create = binding.newContactHolder
+        val createAvailable = !isSelectContactIntent && create.isShown && create.isEnabled && create.isClickable
+        // The common toolbar can hold the focus itself or one of the action/search views.
+        // INSERT_OR_EDIT has an extra first action; PICK must still go directly to results.
+        // Consume a whole physical transition so the repeat/release cannot jump a second row.
+        if (freshPress && (up || down)) {
+            val position = list?.focusedAdapterPosition() ?: RecyclerView.NO_POSITION
+            val firstRowSize = (list?.layoutManager as? GridLayoutManager)?.spanCount ?: 1
+            val onFirstRow = position in 0 until firstRowSize &&
+                focused != null && list?.findContainingItemView(focused) != null
+            fun focusMenu(): Boolean {
+                val previous = lastMenuFocus?.takeIf { it.isShown && it.isEnabled }
+                return previous?.requestFocusFromTouch() == true || menu.requestFocusFromTouch()
+            }
+            val handled = when {
+                down && menu.hasFocus() -> {
+                    lastMenuFocus = focused
+                    if (createAvailable) create.requestFocusFromTouch()
+                    else fragment?.focusContent(0) == true
+                }
+                down && createAvailable && create.hasFocus() -> {
+                    // Stay on the valid create action until a real result can receive focus.
+                    if (list?.isShown == true && (list.adapter?.itemCount ?: 0) > 0) fragment?.focusContent(0)
+                    true
+                }
+                up && createAvailable && create.hasFocus() -> focusMenu()
+                up && onFirstRow -> if (createAvailable) create.requestFocusFromTouch() else focusMenu()
+                else -> false
+            }
+            if (handled) {
+                verticalPress = identity
+                return true
+            }
         }
         if (event.action == KeyEvent.ACTION_DOWN && focused != null && list != null && list.findContainingItemView(focused) != null) {
             when (event.keyCode) {
@@ -403,8 +454,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
         ensureBackgroundThread {
             try {
-                val sources = visibleContactSourcesWithLocal()
-                getVisibleContacts { result ->
+                getVisibleContactsWithSources { result, sources ->
                     val contacts = result.filterTo(ArrayList()) { contact ->
                         ContactPickerPolicy.canShow(picker, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
                     }

@@ -295,6 +295,116 @@ def picked():
                if "display_name=" in line), (expected, returned)
 
 
+def picker_tree():
+    """Native accessibility hierarchy; retain parent relationships for physical focus."""
+    for _ in range(5):
+        try:
+            sh("rm -f /data/local/tmp/picker-focus.xml; uiautomator dump /data/local/tmp/picker-focus.xml")
+            return ET.fromstring(sh("cat /data/local/tmp/picker-focus.xml"))
+        except (ET.ParseError, AssertionError):
+            time.sleep(0.4)
+    raise AssertionError("The add-number picker hierarchy is unreadable")
+
+
+def by_resource(tree, name):
+    return [node for node in tree.iter("node") if node.get("resource-id", "").endswith(":id/" + name)]
+
+
+def owns_focus(tree, name):
+    return any(node.get("focused") == "true" for parent in by_resource(tree, name)
+               for node in parent.iter("node"))
+
+
+def focused_contact_name(tree):
+    for node in tree.iter("node"):
+        if node.get("focused") == "true" and node.get("scrollable") != "true":
+            names = by_resource(node, "item_contact_name")
+            if len(names) == 1:
+                return names[0].get("text", "")
+    return ""
+
+
+def wait_picker(what, condition, seconds=25):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        tree = picker_tree()
+        if condition(tree):
+            return tree
+        time.sleep(0.3)
+    raise AssertionError(f"{what}: top={top()}, focus="
+                         + repr([(n.get("resource-id"), n.get("text")) for n in tree.iter("node")
+                                 if n.get("focused") == "true"]))
+
+
+def add_number_picker_navigation():
+    """Real ACTION_INSERT_OR_EDIT from the separate caller, on disposable API30 only."""
+    assert os.environ.get("ANDROID_SERIAL") == "emulator-5554"
+    assert sh("getprop ro.kernel.qemu").strip() == "1"
+    assert sh("getprop ro.build.version.sdk").strip() == "30"
+    assert "240x320" in sh("wm size")
+    number = "2025550199"
+
+    def open_picker():
+        enter("add-to")
+        tree = wait_picker(
+            "the add-number picker with an actual provider contact",
+            lambda t: "InsertOrEditContactActivity" in top() and
+            bool(by_resource(t, "new_contact_holder")) and bool(by_resource(t, "item_contact_name")))
+        # Some Android builds initially choose the create row; establish the toolbar
+        # focus with real keys, not a tap or an internal activity call.
+        for _ in range(4):
+            if owns_focus(tree, "insert_edit_menu"):
+                break
+            press("DPAD_UP")
+            tree = picker_tree()
+        assert owns_focus(tree, "insert_edit_menu"), "D-pad could not reach the picker toolbar"
+
+    def move_down_to_create():
+        press("DPAD_DOWN")
+        wait_picker("one Down from toolbar to Create new contact",
+                    lambda t: owns_focus(t, "new_contact_holder"), seconds=6)
+
+    def move_down_to_first_existing():
+        press("DPAD_DOWN")
+        tree = wait_picker("one Down from Create new contact to an actual contact",
+                           lambda t: bool(focused_contact_name(t)), seconds=6)
+        actual = focused_contact_name(tree)
+        first = by_resource(tree, "item_contact_name")[0].get("text", "")
+        assert actual == first, (actual, first)
+        return actual
+
+    def check_prefill():
+        tree = wait_picker("internal editor with the exact add-number prefill",
+                           lambda t: "EditContactActivity" in top() and any(
+                               re.sub(r"[^0-9]", "", n.get("text", "")) in (number, "1" + number)
+                               for n in by_resource(t, "contact_number")))
+        return tree
+
+    open_picker()
+    move_down_to_create()
+    expected = move_down_to_first_existing()
+    # Each direction has exactly one press; the old stuck toolbar cannot pass.
+    press("DPAD_UP")
+    wait_picker("one Up from first existing row to Create", lambda t: owns_focus(t, "new_contact_holder"), seconds=6)
+    press("DPAD_UP")
+    wait_picker("one Up from Create to toolbar", lambda t: owns_focus(t, "insert_edit_menu"), seconds=6)
+    move_down_to_create()
+    press("DPAD_CENTER")
+    check_prefill()
+    shot("add-number-picker-create-prefill")
+
+    # Never save these forms. Re-enter through the independent caller and confirm
+    # choosing the existing row likewise opens an editor and carries the number.
+    fresh()
+    open_picker()
+    move_down_to_create()
+    assert move_down_to_first_existing() == expected
+    press("DPAD_CENTER")
+    check_prefill()
+    shot("add-number-picker-existing-prefill")
+    print("PASS: real add-number picker D-pad transitions, reverse navigation and both editor prefills", flush=True)
+
+
 def pick_interrupted():
     sh("logcat -c")
     enter("pick")
@@ -306,7 +416,7 @@ def pick_interrupted():
 
 
 failed = {word: n for word, n in told.items() if word != "ok"}
-for check in (half_written, untouched_form, saved_for_the_caller, picked, pick_interrupted):
+for check in (half_written, untouched_form, saved_for_the_caller, picked, pick_interrupted, add_number_picker_navigation):
     fresh()
     try:
         check()

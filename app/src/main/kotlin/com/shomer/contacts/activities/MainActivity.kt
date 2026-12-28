@@ -1,8 +1,7 @@
 package com.shomer.contacts.activities
 
 import com.shomer.contacts.helpers.MessageKeyTarget
-import com.shomer.contacts.helpers.getVisibleContacts
-import com.shomer.contacts.helpers.visibleContactSourcesWithLocal
+import com.shomer.contacts.helpers.getVisibleContactsWithSources
 import com.google.android.material.snackbar.Snackbar
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -1201,8 +1200,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         }
         ensureBackgroundThread {
             try {
-                val visibleSources = visibleContactSourcesWithLocal()
-                getVisibleContacts { contacts ->
+                getVisibleContactsWithSources { contacts, visibleSources ->
                     runOnUiThread {
                         if (isDestroyed || isFinishing) return@runOnUiThread
                         if (completeRefresh()?.publish == true) {
