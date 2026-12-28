@@ -70,6 +70,7 @@ jobs:
             ~/.m2/repository/org/robolectric/android-all-instrumented
           key: shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-contacts-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**') }}
           restore-keys: |
+            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-
             shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-contacts-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-android-e2e-
       - name: Build and check the selected FOSS APK only once
