@@ -45,6 +45,45 @@ for setting in window_animation_scale transition_animation_scale animator_durati
   adb shell settings put global "$setting" 0
 done
 
+# Each selected group runs on a fresh emulator and uses the checked shared APKs.
+# Keep the earlier local/specialized invocation paths when no shared input is given.
+if [[ -n ${QA_INPUTS:-} ]]; then
+  case "${SHOMER_CHECKS:?}" in
+    core-backup)
+      adb install -g "$QA_INPUTS/debug.apk"
+      SHOMER_CONTACTS_GROUP=core-backup python3 tools/ci/android_smoke.py
+      ;;
+    large-list)
+      adb install -g "$QA_INPUTS/debug.apk"
+      SHOMER_CONTACTS_GROUP=large-list python3 tools/ci/android_smoke.py
+      ;;
+    copies)
+      adb install -g "$QA_INPUTS/debug.apk"
+      SHOMER_CONTACTS_GROUP=copies-fixture python3 tools/ci/android_smoke.py
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/copies_check.py "$QA_INPUTS/debug.apk" "$QA_INPUTS/caller.apk"
+      ;;
+    edit-debug)
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/edit_check.py "$QA_INPUTS/debug.apk"
+      ;;
+    copies-old)
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/copies_check.py "$QA_INPUTS/old.apk" "$QA_INPUTS/caller.apk" look
+      ;;
+    edit-old)
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/edit_check.py "$QA_INPUTS/old.apk" old
+      ;;
+    edit-release)
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/edit_check.py "$QA_INPUTS/release-test.apk"
+      ;;
+    *) echo "Unknown Contacts QA group: $SHOMER_CHECKS" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
 # On the version people have: look only.
 if [[ -n ${SHOMER_OLD_APK:-} ]]; then
   adb shell wm size 240x320; adb shell wm density 120

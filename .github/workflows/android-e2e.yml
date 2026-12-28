@@ -21,24 +21,19 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
+# GitHub's "Re-run failed jobs" retains a successful build in this run.
+# Every native group downloads that same run's immutable named inputs and
+# checks source SHA, run ID and all file hashes; no Gradle in native jobs.
 jobs:
-  android-11:
+  build:
+    name: Build Contacts QA APKs and fixtures once
     runs-on: ubuntu-24.04
-    timeout-minutes: 85
-    env:
-      ANDROID_SERIAL: emulator-5554
+    timeout-minutes: 35
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
     steps:
-      - name: Put Android SDK command-line tools on PATH
-        # ubuntu-24.04 runner images no longer put sdkmanager/avdmanager on PATH.
-        run: |
-          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
-            printf '%s\n' "$d" >> "$GITHUB_PATH"
-          done
-          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          # Current runner images write AVDs where the emulator does not look; pin one place for both.
-          mkdir -p "$HOME/.android/avd"
-          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -46,61 +41,187 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Fetch the published version
-        if: inputs.copies_on_release
+      - name: Plan full or specialized native checks
+        id: plan
         env:
-          VERSION: ${{ inputs.copies_on_release }}
+          COPIES_VERSION: ${{ inputs.copies_on_release }}
+          EDIT_CHECK: ${{ inputs.edit_check }}
         run: |
-          sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
-          curl -fsSL -o "$RUNNER_TEMP/old.apk" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/shomer-contacts-$VERSION.apk"
-          echo "SHOMER_OLD_APK=$RUNNER_TEMP/old.apk" >> "$GITHUB_ENV"
-      - name: Restore Gradle and pinned Maven dependency caches
+          python3 - <<'PYCODE'
+          import json, os, re
+          if os.environ["COPIES_VERSION"]:
+              assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", os.environ["COPIES_VERSION"])
+              groups = ["copies-old"]
+          elif os.environ["EDIT_CHECK"] == "true":
+              groups = ["edit-old", "edit-release"]
+          else:
+              groups = ["core-backup", "large-list", "copies", "edit-debug"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              print("groups=" + json.dumps(groups, separators=(",", ":")), file=f)
+          PYCODE
+      - name: Restore Gradle, wrapper and pinned Maven caches
         id: shomer_dependencies
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
+            ~/.gradle/wrapper/dists
             ~/.gradle/caches/modules-2/files-2.1
             ~/.gradle/caches/modules-2/metadata-*
             ~/.m2/repository/org/robolectric/android-all-instrumented
-          key: shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-android-e2e-android-11-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**', '.github/workflows/android-e2e.yml') }}
+          key: shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-contacts-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', '**/gradle.properties', '**/*.versions.toml', '**/gradle.lockfile', 'gradle/**', '.github/upstream-commit', 'patches/**') }}
           restore-keys: |
-            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-android-e2e-android-11-
-      - name: Build and run the FOSS debug unit tests
-        if: ${{ !inputs.copies_on_release && !inputs.edit_check }}
+            shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-contacts-
+            shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-android-e2e-
+      - name: Build and check the selected FOSS APK only once
+        env:
+          COPIES_VERSION: ${{ inputs.copies_on_release }}
+          EDIT_CHECK: ${{ inputs.edit_check }}
         run: |
-          sdkmanager 'platforms;android-36' 'platform-tools'
-          bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
-      - name: Fetch 0.1.4 and build this one as for a release, signed with a throwaway key
-        if: inputs.edit_check
-        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
-          curl -fsSL -o "$RUNNER_TEMP/old.apk" \
-            "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.4/shomer-contacts-0.1.4.apk"
-          bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease
-          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storepass android -keypass android -alias test \
-            -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:android \
-            --out "$RUNNER_TEMP/new.apk" app/build/outputs/apk/foss/release/*.apk
-          { echo "SHOMER_EDIT_OLD=$RUNNER_TEMP/old.apk"; echo "SHOMER_EDIT_NEW=$RUNNER_TEMP/new.apk"; } >> "$GITHUB_ENV"
-      - name: Save dependency cache from trusted successful build
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
+          if [[ -n "$COPIES_VERSION" ]]; then exit 0; fi
+          if [[ "$EDIT_CHECK" == true ]]; then
+            bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease
+          else
+            bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
+          fi
+      - name: Save dependency cache from successful trusted build
+        if: github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
+            ~/.gradle/wrapper/dists
             ~/.gradle/caches/modules-2/files-2.1
             ~/.gradle/caches/modules-2/metadata-*
             ~/.m2/repository/org/robolectric/android-all-instrumented
           key: ${{ steps.shomer_dependencies.outputs.cache-primary-key }}
-      - name: Install and exercise the APK on Android 11
-        run: bash tools/ci/android-e2e.sh
-      - name: Keep the backup screenshots
+      - name: Package exact APKs and caller fixture, not runner signing keys
+        env:
+          COPIES_VERSION: ${{ inputs.copies_on_release }}
+          EDIT_CHECK: ${{ inputs.edit_check }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          out="$RUNNER_TEMP/contacts-e2e-inputs"
+          mkdir -p "$out"
+          if [[ -n "$COPIES_VERSION" ]]; then
+            curl -fsSL -o "$out/old.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$COPIES_VERSION/shomer-contacts-$COPIES_VERSION.apk"
+            bash tools/ci/caller/build.sh "$out/caller.apk"
+          elif [[ "$EDIT_CHECK" == true ]]; then
+            curl -fsSL -o "$out/old.apk" "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.4/shomer-contacts-0.1.4.apk"
+            unsigned=(app/build/outputs/apk/foss/release/*.apk)
+            (( ${#unsigned[@]} == 1 ))
+            keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:android --out "$out/release-test.apk" "${unsigned[0]}"
+          else
+            debug=(app/build/outputs/apk/foss/debug/*.apk)
+            (( ${#debug[@]} == 1 ))
+            cp "${debug[0]}" "$out/debug.apk"
+            bash tools/ci/caller/build.sh "$out/caller.apk"
+          fi
+          printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
+          (cd "$out"; sha256sum -- *.apk commit.txt run.txt > SHA256SUMS)
+      - name: Share exact native inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: contacts-e2e-inputs
+          path: ${{ runner.temp }}/contacts-e2e-inputs
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+      - name: Keep host unit-test evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: backup-screens
+          name: contacts-unit-tests-attempt-${{ github.run_attempt }}
+          path: |
+            app/build/reports/tests/testFossDebugUnitTest/
+            app/build/test-results/testFossDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android-11:
+    name: Android 11 / ${{ matrix.group }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: ${{ fromJSON(needs.build.outputs.groups) }}
+    env:
+      ANDROID_SERIAL: emulator-5554
+      SHOMER_CHECKS: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Put Android tools on PATH
+        run: |
+          for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
+            printf '%s\n' "$d" >> "$GITHUB_PATH"
+          done
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          mkdir -p "$HOME/.android/avd"
+          echo "QA_INPUTS=$RUNNER_TEMP/contacts-e2e-inputs" >> "$GITHUB_ENV"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
+      - name: Download and verify the exact shared build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name contacts-e2e-inputs --dir "$QA_INPUTS"
+          cd "$QA_INPUTS"
+          test "$(cat commit.txt)" = "$GITHUB_SHA"
+          test "$(cat run.txt)" = "$GITHUB_RUN_ID"
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS <(sha256sum -- *.apk commit.txt run.txt)
+          case "$SHOMER_CHECKS" in
+            core-backup|large-list|edit-debug) test -f debug.apk ;;
+            copies) test -f debug.apk && test -f caller.apk ;;
+            copies-old) test -f old.apk && test -f caller.apk ;;
+            edit-old) test -f old.apk ;;
+            edit-release) test -f release-test.apk ;;
+            *) exit 1 ;;
+          esac
+      - name: Restore immutable Android 11 emulator image
+        id: image
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: shomer-sdk-image-v1-${{ runner.os }}-${{ runner.arch }}-android-30-default-x86_64
+      - name: Install missing emulator dependencies
+        run: sdkmanager 'emulator' 'system-images;android-30;default;x86_64'
+      - name: Save the Android 11 image once (one selected lane)
+        if: github.event_name != 'pull_request' && steps.image.outputs.cache-hit != 'true' && (matrix.group == 'core-backup' || matrix.group == 'copies-old' || matrix.group == 'edit-old')
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
+          key: ${{ steps.image.outputs.cache-primary-key }}
+      - name: Exercise this group on an independent wiped Android 11 emulator
+        run: bash tools/ci/android-e2e.sh
+      - name: Keep group diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: contacts-${{ matrix.group }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/backup-screens
             ${{ runner.temp }}/copies
             ${{ runner.temp }}/edit
+            ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
+          retention-days: 7
+
+  all-qa:
+    name: Require all planned Contacts QA groups
+    runs-on: ubuntu-24.04
+    needs: [build, android-11]
+    if: always()
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          GROUPS: ${{ needs.android-11.result }}
+        run: test "$BUILD" = success && test "$GROUPS" = success

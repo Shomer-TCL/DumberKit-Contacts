@@ -857,7 +857,45 @@ def automatic_backup_saves_everything():
     print("PASS: the keys reach every row of the list, all ticked:", reached, flush=True)
 
 
+def seed_imports_for_independent_group(group):
+    """Reproduce the imported phonebook used by the former sequential group.
+
+    The same import entry point creates the same card/number data. The native
+    core-backup lane still executes its complete import and backup assertions;
+    this lane only reconstructs the prerequisites on its own wiped emulator.
+    """
+    assert_installed()
+    hide_soft_keyboard()
+    add_mediatek_local_account_row()
+    launcher()
+    wait_until("the initial Contacts list", lambda ui: resource(ui, "main_title"))
+    import_vcard(IMPORT_FILE, fixture_vcard(), "Aaa", IMPORT_COUNT, 180)
+    press_dialog_button("fixture import status")
+    wait_until("fixture contacts in the Contacts list", shows_imported)
+    adb("root")
+    adb("wait-for-device")
+    shell("wm", "size", "240x320")
+    shell("wm", "density", "120")
+    add_contact(NAME, PHONE)
+    add_contact("LaterOnPhone", "2025550177")
+    add_contact("LaterFixture", "2025550188", "--bind", "account_name:s:NewBook", "--bind", "account_type:s:org.example.newbook")
+    if group == "large-list":
+        import_large_vcard_and_scroll_it()
+    elif group == "copies-fixture":
+        import_vcard(LARGE_FILE, "".join(large_card(i) for i in range(1, LARGE_COUNT + 1)), "Aab", LARGE_COUNT, 420)
+        press_dialog_button("large fixture import status")
+        assert imported_count("Aaa") == IMPORT_COUNT
+        assert imported_count("Aab") == LARGE_COUNT
+    else:
+        raise AssertionError(f"Unknown independent fixture group {group}")
+
+
 def main():
+    group = os.environ.get("SHOMER_CONTACTS_GROUP", "all")
+    if group in ("large-list", "copies-fixture"):
+        seed_imports_for_independent_group(group)
+        return
+    assert group in ("all", "core-backup"), group
     assert_installed()
     hide_soft_keyboard()
     add_mediatek_local_account_row()
@@ -916,7 +954,8 @@ def main():
     except BaseException:
         evidence()
         raise
-    import_large_vcard_and_scroll_it()
+    if group == "all":
+        import_large_vcard_and_scroll_it()
 
 
 if __name__ == "__main__":
