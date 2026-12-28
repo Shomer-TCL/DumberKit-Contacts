@@ -33,22 +33,23 @@ object MessageKey {
     // The question comes just after this screen is paused for it; a first start of Messages takes a moment.
     private const val JUST_LEFT_MS = 5000L
 
-    private var screen: Activity? = null
-    private var pausedAt = 0L
-
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (!isOrderedBroadcast || resultCode == Activity.RESULT_OK) return
-            val now = SystemClock.uptimeMillis()
-            val activity = screen ?: return
-            if (now > intent.getLongExtra(EXTRA_DEADLINE, 0L)) return
-            if (pausedAt != 0L && now - pausedAt > JUST_LEFT_MS) return
-            if (activity.isFinishing || activity.isDestroyed || popupOpen()) return
-            if ((activity as? MessageKeyTarget)?.onMessageKey() == true) resultCode = Activity.RESULT_OK
-        }
-    }
-
     fun install(app: Application) {
+        // Receiver ownership belongs to this Application's lifecycle, not to a
+        // process-global screen pointer. A fresh Application (including in
+        // isolated tests) must never inherit another app instance's registration.
+        var screen: Activity? = null
+        var pausedAt = 0L
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!isOrderedBroadcast || resultCode == Activity.RESULT_OK) return
+                val now = SystemClock.uptimeMillis()
+                val activity = screen ?: return
+                if (now > intent.getLongExtra(EXTRA_DEADLINE, 0L)) return
+                if (pausedAt != 0L && now - pausedAt > JUST_LEFT_MS) return
+                if (activity.isFinishing || activity.isDestroyed || popupOpen()) return
+                if ((activity as? MessageKeyTarget)?.onMessageKey() == true) resultCode = Activity.RESULT_OK
+            }
+        }
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 if (screen == null) {
@@ -63,16 +64,19 @@ object MessageKey {
                 if (screen === activity) pausedAt = SystemClock.uptimeMillis()
             }
 
-            override fun onActivityStopped(activity: Activity) {
+            private fun clear(activity: Activity) {
                 if (screen !== activity) return
                 screen = null
+                pausedAt = 0L
                 app.unregisterReceiver(receiver)
             }
+
+            override fun onActivityStopped(activity: Activity) = clear(activity)
+            override fun onActivityDestroyed(activity: Activity) = clear(activity)
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
             override fun onActivityStarted(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
         })
     }
 

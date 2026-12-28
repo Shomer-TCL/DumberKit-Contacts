@@ -109,6 +109,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             System.getenv("SHOTS_DIR")?.let { d -> it.systemProperty("shots.dir", d) }
         }
     }
