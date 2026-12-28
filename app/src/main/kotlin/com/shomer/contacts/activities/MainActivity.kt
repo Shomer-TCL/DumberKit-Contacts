@@ -1,20 +1,23 @@
 package com.shomer.contacts.activities
 
 import com.shomer.contacts.helpers.MessageKeyTarget
-import com.shomer.contacts.helpers.getVisibleContactsWithSources
+import com.shomer.contacts.App
+import com.shomer.contacts.helpers.ListPolicy
+import com.shomer.contacts.helpers.ListPreview
+import com.shomer.contacts.helpers.listIdentity
+import com.shomer.contacts.helpers.ListOrdering
+import com.shomer.contacts.helpers.AtomicContactWrites
 import com.google.android.material.snackbar.Snackbar
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ShortcutInfo
-import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
-import android.provider.ContactsContract
 import android.os.Looper
 import android.os.Handler
 import android.os.LocaleList
@@ -33,7 +36,6 @@ import androidx.viewpager.widget.ViewPager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import me.grantland.widget.AutofitHelper
-import org.fossify.commons.databases.ContactsDatabase
 import org.fossify.commons.databinding.BottomTablayoutItemBinding
 import org.fossify.commons.dialogs.ChangeViewTypeDialog
 import com.shomer.contacts.dialogs.DpadRadioGroupDialog
@@ -149,11 +151,33 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         focusNavigation++
         binding.root.cancelDpadFocusRetry()
     }
-    private var contactsChanged = false
-    private val contactsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) {
-            contactsChanged = true
+    private var contactsChanged=false
+    private val lists get()=(application as App).contactLists
+    private var currentPreview:ListPreview?=null
+    private val listEnteredAt=android.os.SystemClock.elapsedRealtime()
+    private var loggedFirstRows=false
+    private var firstListLayout=false
+    private var fragmentsInitialized=false
+    private var resumedList=false
+    private var requestFull=false
+    private var pendingPresentation: (() -> Unit)?=null
+    private val listHandler=Handler(Looper.getMainLooper())
+    private val refreshWhenDirty=Runnable {
+        if(resumedList && werePermissionsHandled && !isDestroyed && !isFinishing) {
+            val current=currentPreview
+            if(current!=null && current.policy!=ListPolicy.capture(this)) getAllFragments().forEach { it?.clearUnavailable() }
+            requestContactRefresh(ALL_TABS_MASK)
         }
+    }
+    private val dirtyListener:(Boolean)->Unit = { hard ->
+        contactsChanged=true
+        if(hard) {
+            currentPreview=null
+            pendingPresentation=null
+            getAllFragments().forEach { it?.clearUnavailable() }
+        }
+        listHandler.removeCallbacks(refreshWhenDirty)
+        if(resumedList) listHandler.postDelayed(refreshWhenDirty,100)
     }
 
     private var storedShowContactThumbnails = false
@@ -170,6 +194,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lists.subscribe(dirtyListener)
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
         setupToolbar()
@@ -186,32 +211,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         ensureAutomaticBackupScheduled()
     }
 
-    private var isContactsObserverRegistered = false
-
-    /** Only with the contacts permission: watching the contacts provider without it throws (fresh install). */
-    private fun registerContactsObserver() {
-        if (isContactsObserverRegistered) {
-            return
-        }
-
-        try {
-            contentResolver.registerContentObserver(ContactsContract.AUTHORITY_URI, true, contactsObserver)
-            isContactsObserverRegistered = true
-        } catch (e: SecurityException) {
-        }
-    }
-
     private fun checkContactPermissions() {
         handlePermission(PERMISSION_READ_CONTACTS) {
-            werePermissionsHandled = true
             if (it) {
-                registerContactsObserver()
                 handlePermission(PERMISSION_WRITE_CONTACTS) {
-                    handlePermission(PERMISSION_GET_ACCOUNTS) {
-                        initFragments()
-                    }
+                    handlePermission(PERMISSION_GET_ACCOUNTS) { werePermissionsHandled=true; initFragments() }
                 }
             } else {
+                // App-private store remains available without Android contacts permission.
+                werePermissionsHandled=true
                 initFragments()
             }
         }
@@ -219,6 +227,12 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
     override fun onResume() {
         super.onResume()
+        resumedList=true
+        val policy=ListPolicy.capture(this)
+        if(currentPreview?.policy?.let { it!=policy }==true) {
+            getAllFragments().forEach { it?.clearUnavailable() }
+            contactsChanged=true
+        }
         if (storedShowTabs != config.showTabs) {
             config.lastUsedViewPagerPage = 0
             // first the new list, then the end of this one: it stays in this task and part of this visit (OneCopy)
@@ -278,6 +292,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     }
 
     override fun onPause() {
+        resumedList=false
+        lists.retainOnLeave(currentPreview)
+        listHandler.removeCallbacks(refreshWhenDirty)
         cancelDeferredFocus()
         searchPress.disarm()
         searchKeyboardGeneration++
@@ -288,17 +305,15 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     }
 
     override fun onDestroy() {
+        listHandler.removeCallbacks(refreshWhenDirty)
+        lists.unsubscribe(dirtyListener)
+        pendingPresentation=null
         providerLoad.cancel()
         refreshQueue.close()
         providerWarning?.dismiss()
-        providerWarning = null
+        providerWarning=null
+        // Room is application-owned; its private-store invalidation observer survives a warm visit.
         super.onDestroy()
-        if (isContactsObserverRegistered) {
-            contentResolver.unregisterContentObserver(contactsObserver)
-        }
-        if (!isChangingConfigurations) {
-            ContactsDatabase.destroyInstance()
-        }
     }
 
     override fun onBackPressedCompat(): Boolean {
@@ -843,7 +858,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
             KeyEvent.KEYCODE_CALL -> {
                 val contact = getFocusedContact() ?: return false
-                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) callContact(contact)
+                if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) withCurrentContacts(listOf(contact)) { callContact(it.single()) }
                 return true
             }
 
@@ -865,10 +880,9 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
     private fun messageContact(contact: Contact) {
         val shown = getCurrentFragment()?.getListView() ?: return
-        sendSmsToContact(contact) {
-            shown === getCurrentFragment()?.getListView() &&
-                (shown.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.any { it === contact } == true
-        }
+        val owns={ shown === getCurrentFragment()?.getListView() &&
+            (shown.adapter as? com.shomer.contacts.adapters.ContactsAdapter)?.contactItems?.any { it === contact } == true && currentListUsable() }
+        withCurrentContacts(listOf(contact),owns) { rows -> sendSmsToContact(rows.single(),owns) }
     }
 
     /** The Messages key: a message to the contact the green key would call. */
@@ -1019,6 +1033,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     }
 
     private fun initFragments() {
+        if(fragmentsInitialized || isFinishing || isDestroyed) return
+        fragmentsInitialized=true
         binding.viewPager.offscreenPageLimit = tabsList.size - 1
         binding.viewPager.addOnPageChangeListener(object : ViewPager.OnPageChangeListener {
             override fun onPageScrollStateChanged(state: Int) {}
@@ -1038,12 +1054,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
             }
         })
 
+        binding.viewPager.adapter = ViewPagerAdapter(this,tabsList,config.showTabs)
+        binding.viewPager.currentItem=getDefaultTab()
         binding.viewPager.onGlobalLayout {
-            refreshContacts(ALL_TABS_MASK)
+            firstListLayout=true
+            getAllFragments().forEach { it?.clearUnavailable() }
+            pendingPresentation?.let { pendingPresentation=null; it() }
             updateLettersButton()
             updateTabFocusability()
         }
-
+        requestContactRefresh(ALL_TABS_MASK)
         handleExternalIntent()
     }
 
@@ -1156,136 +1176,188 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(window.decorView.windowToken, 0)
     }
 
-    override fun refreshContacts(refreshTabsMask: Int) {
-        runOnUiThread { requestContactRefresh(refreshTabsMask) }
-    }
-
-    private fun requestContactRefresh(requestedTabs: Int, allowTimeoutReplay: Boolean = true) {
-        if (isDestroyed || isFinishing) return
-        val attempt = refreshQueue.begin(requestedTabs, allowTimeoutReplay) ?: return
-
-        if (binding.viewPager.adapter == null) {
-            binding.viewPager.adapter = ViewPagerAdapter(this, tabsList, config.showTabs)
-            binding.viewPager.currentItem = getDefaultTab()
-        }
-
-        val anchor = pausedAnchor ?: focusedListAnchor()
-        val restoreFocus = pausedAnchor != null
-        val focusRequest = focusNavigation
-        pausedAnchor = null
-        contactsChanged = false
-        ContactsChanges.pending = false
-        fun showProviderTimeout() {
-            if (providerWarning?.isShownOrQueued == true) return
-            providerWarning = Snackbar.make(binding.root, R.string.contacts_list_load_timed_out, Snackbar.LENGTH_INDEFINITE)
-                .also { warning ->
-                    findViewById<View>(R.id.dpad_softkey_bar)?.let { warning.setAnchorView(it) }
-                    warning.show()
-                }
-        }
-        fun warnIfTimedOut() {
-            if (refreshQueue.deadlineExpired(attempt)) {
-                contactsChanged = true
-                if (!isDestroyed && !isFinishing) showProviderTimeout()
-            }
-        }
-        val request = providerLoad.begin(::warnIfTimedOut)
-
-        fun completeRefresh() = refreshQueue.complete(attempt)?.also { result ->
-            providerLoad.finish(request)
-            if (restoreFocus && !result.publish && focusRequest == focusNavigation && pausedAnchor == null) pausedAnchor = anchor
-            if (result.refreshMask != 0 && !isDestroyed && !isFinishing) {
-                requestContactRefresh(result.refreshMask, result.nextTimeoutReplay)
-            }
-        }
-        ensureBackgroundThread {
-            try {
-                getVisibleContactsWithSources { contacts, visibleSources ->
-                    runOnUiThread {
-                        if (isDestroyed || isFinishing) return@runOnUiThread
-                        if (completeRefresh()?.publish == true) {
-                            providerWarning?.dismiss()
-                            providerWarning = null
-                            showContacts(contacts, visibleSources, attempt.mask, anchor, restoreFocus, focusRequest)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                runOnUiThread {
-                    if (!isDestroyed && !isFinishing) {
-                        warnIfTimedOut()
-                        completeRefresh()
-                    }
-                }
-            }
+    override fun refreshContacts(refreshTabsMask:Int) {
+        runOnUiThread {
+            lists.invalidate(notify=false)
+            contactsChanged=true
+            requestContactRefresh(refreshTabsMask)
         }
     }
 
-    private fun showContacts(
-        contacts: ArrayList<Contact>,
-        visibleSources: List<String>,
-        refreshTabsMask: Int,
-        anchor: ListAnchor?,
-        restoreFocus: Boolean,
-        focusRequest: Long
-    ) {
-        run {
-            if (isDestroyed || isFinishing) {
-                return
-            }
+    internal fun requestCompleteList() {
+        if(currentPreview?.full==true && currentListUsable()) return
+        if(requestFull) return
+        requestFull=true
+        requestContactRefresh(ALL_TABS_MASK)
+    }
 
-            if (refreshTabsMask and TAB_CONTACTS != 0) {
-                findViewById<MyViewPagerFragment<*>>(R.id.contacts_fragment)?.apply {
-                    skipHashComparing = true
-                    refreshContacts(contacts, visibleSources = visibleSources)
-                }
-            }
+    internal fun rowFocusGeneration()=focusNavigation
+    internal fun noteVisibleListRow(list:RecyclerView) {
+        if(!loggedFirstRows && currentPreview!=null && getCurrentFragment()?.getListView()===list) {
+            loggedFirstRows=true
+            android.util.Log.d("ContactListTiming","first_rows_ms=${android.os.SystemClock.elapsedRealtime()-listEnteredAt}")
+        }
+    }
+    internal fun loadPrivateListThumbnail(contact:Contact,deliver:(android.graphics.Bitmap)->Unit) {
+        val preview=currentPreview ?: return
+        if(contact.isPrivate() && currentListUsable()) lists.loadPrivateThumbnail(contact.id,preview.epoch,deliver)
+    }
 
-            if (refreshTabsMask and TAB_FAVORITES != 0) {
-                findViewById<MyViewPagerFragment<*>>(R.id.favorites_fragment)?.apply {
-                    skipHashComparing = true
-                    refreshContacts(contacts, visibleSources = visibleSources)
-                }
-            }
+    internal fun currentListUsable():Boolean {
+        val snapshot=currentPreview ?: return false
+        return snapshot.epoch==lists.generation() && snapshot.policy==ListPolicy.capture(this) &&
+            !isDestroyed && !isFinishing
+    }
 
-            if (refreshTabsMask and TAB_GROUPS != 0) {
-                findViewById<MyViewPagerFragment<*>>(R.id.groups_fragment)?.apply {
-                    if (refreshTabsMask == TAB_GROUPS) {
-                        skipHashComparing = true
+    private fun requestContactRefresh(requestedTabs:Int,allowTimeoutReplay:Boolean=true) {
+        if(isDestroyed || isFinishing || binding.viewPager.adapter==null) return
+        val attempt=refreshQueue.begin(requestedTabs,allowTimeoutReplay) ?: return
+        val policy=ListPolicy.capture(this)
+        lists.prepare(policy)
+        val anchor=pausedAnchor ?: focusedListAnchor()
+        val restoreFocus=pausedAnchor!=null
+        val focusRequest=focusNavigation
+        pausedAnchor=null
+        val full=requestFull || isSearchOpen
+        val startGeneration=lists.generation()
+        contactsChanged=false
+        ContactsChanges.pending=false
+        if(currentPreview?.policy?.let { it!=policy }==true) {
+            currentPreview=null
+            getAllFragments().forEach { it?.clearUnavailable() }
+        }
+        fun warn() {
+            if(!refreshQueue.deadlineExpired(attempt)) return
+            contactsChanged=true
+            if(!isDestroyed && !isFinishing && providerWarning?.isShownOrQueued!=true) {
+                providerWarning=Snackbar.make(binding.root,R.string.contacts_list_load_timed_out,Snackbar.LENGTH_INDEFINITE)
+                    .also { warning ->
+                        findViewById<View>(R.id.dpad_softkey_bar)?.let(warning::setAnchorView)
+                        warning.show()
                     }
-                    refreshContacts(contacts, visibleSources = visibleSources)
+            }
+        }
+        val deadline=providerLoad.begin(::warn)
+        fun done(snapshot:ListPreview?) {
+            if(isDestroyed || isFinishing) return
+            if(policy!=ListPolicy.capture(this)) {
+                currentPreview=null; pendingPresentation=null
+                getAllFragments().forEach { it?.clearUnavailable() }
+                lists.invalidate(notify=false,hard=true)
+            }
+            if(snapshot==null && startGeneration==lists.generation()) warn()
+            val result=refreshQueue.complete(attempt) ?: return
+            providerLoad.finish(deadline)
+            if(restoreFocus && !result.publish && focusRequest==focusNavigation && pausedAnchor==null) pausedAnchor=anchor
+            if(snapshot!=null && result.publish && snapshot.epoch==lists.generation() && snapshot.policy==ListPolicy.capture(this)) {
+                requestFull=false
+                providerWarning?.dismiss(); providerWarning=null
+                currentPreview=snapshot
+                val publish={ showPrepared(snapshot,anchor,restoreFocus,focusRequest) }
+                if(firstListLayout) publish() else pendingPresentation=publish
+            } else if(snapshot==null) requestFull=false
+            if(result.refreshMask!=0) requestContactRefresh(result.refreshMask,result.nextTimeoutReplay)
+            else if(startGeneration!=lists.generation() && resumedList && !isDestroyed && !isFinishing) {
+                listHandler.removeCallbacks(refreshWhenDirty)
+                listHandler.postDelayed(refreshWhenDirty,100)
+            }
+        }
+        // A complete search must see every provider and private field. Resting lists use the
+        // small RAM snapshot; fresh visits never display stale disk copies of the phonebook.
+        val warm=if(!full) lists.warm(policy) else null
+        if(warm!=null) {
+            android.util.Log.d("ContactListTiming","warm=true")
+            done(warm)
+        } else lists.read(policy,full,::done)
+    }
+
+    private fun showPrepared(snapshot:ListPreview,anchor:ListAnchor?,restoreFocus:Boolean,focusRequest:Long) {
+        if(isDestroyed || isFinishing || currentPreview!==snapshot || !currentListUsable()) return
+        Contact.sorting=snapshot.policy.sorting
+        Contact.startWithSurname=snapshot.policy.surnameFirst
+        if(config.lastUsedContactSource.isEmpty()) config.lastUsedContactSource=snapshot.suggestedSource
+        val selected=getCurrentFragment()
+        selected?.publishPrepared(snapshot)
+        // First usable selected rows precede preparation of hidden sibling views. Their data
+        // signatures and group counts are already computed off-main.
+        binding.root.post {
+            if(currentPreview!==snapshot || !currentListUsable()) return@post
+            getAllFragments().filterNotNull().filter { it!==selected }.forEach { it.publishPrepared(snapshot) }
+            if(isSearchOpen) getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
+            binding.root.post {
+                if(currentPreview!==snapshot || focusRequest!=focusNavigation || !hasWindowFocus()) return@post
+                val focused=currentFocus
+                if(isSearchOpen && focused===binding.mainSearchInput) return@post
+                if(focusGroupAfterRefresh!=null) return@post
+                if(focusTopBarOnStart) {
+                    focusTopBarOnStart=false
+                    if(!isSearchOpen) focusTopBar()
+                } else if(restoreFocus || focused==null || !focused.isAttachedToWindow || focused==binding.viewPager) {
+                    val position=anchor?.let(::positionForAnchor) ?: 0
+                    if((position<0 || !focusCurrentList(position)) && !isSearchOpen) focusTopBar()
                 }
             }
+        }
+    }
 
+    /** A preview row is a visual projection only. Re-read the actual record before an action. */
+    private var resolvingAction=false
+    private var actionRequest=0L
+    internal fun withCurrentContacts(shown:List<Contact>, stillCurrent:()->Boolean={true}, action:(ArrayList<Contact>)->Unit) {
+        val snapshot=currentPreview
+        if(resolvingAction || snapshot==null || !currentListUsable() || shown.isEmpty()) {
+            toast(R.string.contacts_loading_preview)
+            return
+        }
+        val rows=snapshot.rowsByIdentity
+        // The asynchronously diffing adapter may still display its previous generation. An
+        // equal name/number or reused raw ID is not the same bound row.
+        if(shown.any { c -> rows[c.listIdentity()]!==c }) {
+            toast(R.string.contacts_loading_preview); return
+        }
+        resolvingAction=true
+        val request=++actionRequest
+        listHandler.postDelayed({
+            if(request==actionRequest && resolvingAction) {
+                actionRequest++
+                resolvingAction=false
+                if(!isDestroyed && !isFinishing) toast(R.string.contacts_load_timed_out)
+            }
+        },10_000)
+        val owner=getCurrentFragment()
+        val focusRequest=focusNavigation
+        if(!lists.runAction {
+            val fresh=runCatching {
+                val helper=ContactsHelper(applicationContext)
+                val writer=AtomicContactWrites(applicationContext)
+                shown.mapTo(ArrayList()) { visual ->
+                    val key=visual.listIdentity()
+                    val expected=snapshot.revisions[key]
+                    if(!key.privateStore) check(expected!=null && writer.revision(key.rawId)==expected)
+                    val contact=checkNotNull(helper.getContactWithId(key.rawId,key.privateStore))
+                    fun phones(c:Contact)=c.phoneNumbers.groupingBy { it }.eachCount()
+                    check(contact.listIdentity()==key && contact.source==visual.source &&
+                        ListOrdering.name(contact,snapshot.policy.surnameFirst)==ListOrdering.name(visual,snapshot.policy.surnameFirst) &&
+                        contact.starred==visual.starred && phones(contact)==phones(visual))
+                    if(!key.privateStore) check(writer.revision(key.rawId)==expected)
+                    contact
+                }
+            }.getOrNull()
             runOnUiThread {
-                if (isSearchOpen) {
-                    getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
-                }
-
-                // the list gets redrawn, so put the focus back where it was
-                binding.root.post {
-                    if (focusRequest != focusNavigation || !hasWindowFocus()) return@post
-                    val focused = currentFocus
-                    if (isSearchOpen && focused === binding.mainSearchInput) return@post
-                    if (focusGroupAfterRefresh != null) {
-                        // handled by focusPendingGroup once the groups are loaded
-                    } else if (focusTopBarOnStart) {
-                        // at startup the focus is on the "Ab" button
-                        focusTopBarOnStart = false
-                        if (!isSearchOpen) {
-                            focusTopBar()
-                        }
-                    } else if (restoreFocus || focused == null || !focused.isAttachedToWindow || focused == binding.viewPager) {
-                        val position = anchor?.let(::positionForAnchor) ?: 0
-                        if ((position < 0 || !focusCurrentList(position)) && !isSearchOpen) focusTopBar()
-                    }
-                }
+                if(request!=actionRequest) return@runOnUiThread
+                resolvingAction=false
+                if(isDestroyed || isFinishing || !hasWindowFocus() || currentPreview!==snapshot ||
+                    owner!==getCurrentFragment() || focusRequest!=focusNavigation || !stillCurrent()) return@runOnUiThread
+                if(fresh==null || !currentListUsable()) {
+                    toast(R.string.contacts_row_changed)
+                    refreshContacts(ALL_TABS_MASK)
+                } else action(fresh)
             }
-        }
+        }) { resolvingAction=false; toast(R.string.contacts_loading_preview) }
     }
 
     override fun contactClicked(contact: Contact) {
-        handleGenericContactClick(contact)
+        withCurrentContacts(listOf(contact)) { handleGenericContactClick(it.single()) }
     }
 
     private fun getAllFragments() = arrayListOf<MyViewPagerFragment<*>?>(

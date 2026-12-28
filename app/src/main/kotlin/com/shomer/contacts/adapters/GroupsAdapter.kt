@@ -58,6 +58,7 @@ class GroupsAdapter(
     }
 
     override fun actionItemPressed(id: Int) {
+        if((activity as? MainActivity)?.currentListUsable()==false) return
         if (selectedKeys.isEmpty()) {
             return
         }
@@ -98,6 +99,7 @@ class GroupsAdapter(
             true
         }
         bindViewHolder(holder)
+        (activity as? MainActivity)?.noteVisibleListRow(groupRecycler)
     }
 
     override fun getItemCount() = groups.size
@@ -118,6 +120,7 @@ class GroupsAdapter(
     }
 
     private fun showGroupActions(anchor: View, group: Group) {
+        if((activity as? MainActivity)?.currentListUsable()==false) return
         if (group.id == null) return
         val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
         activity.dpadPopupMenu(anchor).apply {

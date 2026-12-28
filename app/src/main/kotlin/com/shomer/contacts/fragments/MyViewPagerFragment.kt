@@ -31,6 +31,7 @@ import com.shomer.contacts.extensions.config
 import com.shomer.contacts.helpers.AVOID_CHANGING_VISIBILITY_TAG
 import com.shomer.contacts.helpers.Config
 import com.shomer.contacts.helpers.ContactsListState
+import com.shomer.contacts.helpers.ListPreview
 import com.shomer.contacts.helpers.nameDisplaySorting
 import com.shomer.contacts.helpers.GROUP
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
@@ -57,6 +58,8 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     private var searchPending = false
     private val searchFocus = PendingSearchFocus()
     private var lastAppliedSearch: String? = null
+    private var listComplete = true
+    private var presentedSnapshot:ListPreview?=null
 
     companion object {
         private val searches = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
@@ -230,6 +233,47 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         }
     }
 
+    /** MainActivity supplies immutable prefiltered signatures and rows from its provider worker. */
+    internal fun publishPrepared(snapshot:ListPreview) {
+        val owner=activity ?: return
+        if(owner.isDestroyed || owner.isFinishing) return
+        val wasComplete=listComplete
+        val changedSnapshot=presentedSnapshot!==snapshot
+        presentedSnapshot=snapshot
+        listComplete=snapshot.full
+        val filtered=when(this) {
+            is FavoritesFragment -> snapshot.favorites
+            else -> snapshot.rows
+        }
+        val signature=if(this is FavoritesFragment) snapshot.favoritesSignature else snapshot.contactsSignature
+        allContacts=snapshot.rows
+        listPlaceholderOverride=null
+        innerBinding.fragmentPlaceholder2.tag=null
+        if(listState.query==null) restoreListPlaceholder()
+        if(this is GroupsFragment) {
+            listState.beginGroups()
+            publishGroups(owner,ArrayList(snapshot.groups))
+            return
+        }
+        val force=skipHashComparing || forceListRedraw || wasComplete!=listComplete || changedSnapshot
+        skipHashComparing=false
+        if(listState.acceptSnapshot(signature,force)) setupContacts(filtered,prepared=true)
+    }
+
+    /** Hide unsafe old rows immediately on permission/source invalidation. */
+    internal fun clearUnavailable() {
+        cancelSearchWork()
+        listState.invalidateSnapshot()
+        presentedSnapshot=null
+        allContacts=arrayListOf()
+        contactsIgnoringSearch=emptyList()
+        groupsIgnoringSearch=emptyList()
+        (innerBinding.fragmentList.adapter as? ContactsAdapter)?.updateItems(emptyList())
+        (innerBinding.fragmentList.adapter as? GroupsAdapter)?.updateItems(arrayListOf())
+        innerBinding.fragmentPlaceholder.text=context.getString(R.string.contacts_loading_preview)
+        showSearchResults(false)
+    }
+
     private fun sortFavourites(contacts: List<Contact>): List<Contact> {
         val favoritesOrder = activity?.config?.favoritesContactsOrder
         if (favoritesOrder.isNullOrEmpty()) {
@@ -246,7 +290,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         }
     }
 
-    protected fun setupContacts(contacts: List<Contact>) {
+    protected fun setupContacts(contacts: List<Contact>, prepared:Boolean=false) {
         val activeSearch = listState.query
         when (this) {
             is GroupsFragment -> {
@@ -254,8 +298,8 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                 return
             }
 
-            is FavoritesFragment -> setupContactsFavoritesAdapter(contacts, activeSearch == null)
-            is ContactsFragment -> setupContactsAdapter(contacts, activeSearch == null)
+            is FavoritesFragment -> setupContactsFavoritesAdapter(contacts, activeSearch == null, prepared)
+            is ContactsFragment -> setupContactsAdapter(contacts, activeSearch == null, prepared)
         }
         contactsIgnoringSearch = contacts
         t9Names.clear()
@@ -279,35 +323,40 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                 if (!listState.isCurrentGroups(request) || activity !== owner || owner.isFinishing || owner.isDestroyed) {
                     return@runOnUiThread
                 }
-                // also shows the list again, closing the search hides it while there are no groups
-                setupViewVisibility(storedGroups.isNotEmpty())
-
-                val currAdapter = innerBinding.fragmentList.adapter
-                if (currAdapter == null) {
-                    GroupsAdapter(owner, storedGroups, owner as RefreshContactsListener, innerBinding.fragmentList) {
-                        Intent(owner, GroupContactsActivity::class.java).apply {
-                            putExtra(GROUP, it as Group)
-                            owner.startActivity(this)
-                        }
-                    }.apply {
-                        innerBinding.fragmentList.adapter = this
-                    }
-
-                    if (context.areSystemAnimationsEnabled) {
-                        innerBinding.fragmentList.scheduleLayoutAnimation()
-                    }
-                } else {
-                    (currAdapter as GroupsAdapter).apply {
-                        showContactThumbnails = owner.config.showContactThumbnails
-                        updateItems(storedGroups)
-                    }
-                }
-
-                groupsIgnoringSearch = storedGroups.toList()
-                listState.query?.let(::applySearch)
-                if (listState.query == null) (owner as? MainActivity)?.focusPendingGroup()
+                publishGroups(owner,storedGroups)
             }
         }
+    }
+
+    private fun publishGroups(owner:SimpleActivity,storedGroups:ArrayList<Group>) {
+        // also shows the list again, closing the search hides it while there are no groups
+        setupViewVisibility(storedGroups.isNotEmpty())
+
+        val currAdapter = innerBinding.fragmentList.adapter
+        if (currAdapter == null) {
+            GroupsAdapter(owner, storedGroups, owner as RefreshContactsListener, innerBinding.fragmentList) {
+                if((owner as? MainActivity)?.currentListUsable()==false) return@GroupsAdapter
+                Intent(owner, GroupContactsActivity::class.java).apply {
+                    putExtra(GROUP, it as Group)
+                    owner.startActivity(this)
+                }
+            }.apply {
+                innerBinding.fragmentList.adapter = this
+            }
+
+            if (context.areSystemAnimationsEnabled) {
+                innerBinding.fragmentList.scheduleLayoutAnimation()
+            }
+        } else {
+            (currAdapter as GroupsAdapter).apply {
+                showContactThumbnails = owner.config.showContactThumbnails
+                updateItems(storedGroups)
+            }
+        }
+
+        groupsIgnoringSearch = storedGroups.toList()
+        listState.query?.let(::applySearch)
+        if (listState.query == null) (owner as? MainActivity)?.focusPendingGroup()
     }
 
     fun showContactThumbnailsChanged(showThumbnails: Boolean) {
@@ -353,6 +402,15 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     }
 
     private fun applySearch(fixedText: String) {
+        if(this !is GroupsFragment && !listComplete && activity is MainActivity) {
+            cancelSearchWork(keepFocusFor=fixedText)
+            searchPending=true
+            lastAppliedSearch=fixedText
+            innerBinding.fragmentPlaceholder.text=context.getString(R.string.contacts_searching)
+            showSearchResults(false)
+            (activity as MainActivity).requestCompleteList()
+            return
+        }
         val adapter = innerBinding.fragmentList.adapter
         if (adapter is ContactsAdapter) {
             val owner = activity ?: return

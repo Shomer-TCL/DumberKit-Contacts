@@ -23,7 +23,7 @@ import java.util.Locale
 
 class SelectContactsDialog(
     val activity: SimpleActivity, initialContacts: ArrayList<Contact>, val allowSelectMultiple: Boolean, val showOnlyContactsWithNumber: Boolean,
-    selectContacts: ArrayList<Contact>? = null, val callback: (addedContacts: ArrayList<Contact>, removedContacts: ArrayList<Contact>) -> Unit
+    selectContacts: ArrayList<Contact>? = null, val verifiedListSnapshot:Boolean=false, val callback: (addedContacts: ArrayList<Contact>, removedContacts: ArrayList<Contact>) -> Unit
 ) {
     private var dialog: AlertDialog? = null
     private val binding = DialogSelectContactBinding.inflate(activity.layoutInflater)
@@ -34,8 +34,10 @@ class SelectContactsDialog(
     init {
         var allContacts = ArrayList(initialContacts)
         if (selectContacts == null) {
-            val contactSources = activity.visibleContactSourcesWithLocal()
-            allContacts = allContacts.filter { contactSources.contains(it.source) } as ArrayList<Contact>
+            if(!verifiedListSnapshot) {
+                val contactSources = activity.visibleContactSourcesWithLocal()
+                allContacts = allContacts.filter { contactSources.contains(it.source) } as ArrayList<Contact>
+            }
 
             if (showOnlyContactsWithNumber) {
                 allContacts = allContacts.filter { it.phoneNumbers.isNotEmpty() }.toMutableList() as ArrayList<Contact>

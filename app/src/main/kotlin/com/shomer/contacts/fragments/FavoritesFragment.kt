@@ -23,6 +23,7 @@ import com.shomer.contacts.dialogs.SelectContactsDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.viewContact
 import com.shomer.contacts.helpers.LOCATION_FAVORITES_TAB
+import com.shomer.contacts.helpers.updateContactFavorite
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
 class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LetterLayout>(context, attributeSet) {
@@ -48,17 +49,28 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
     private fun getRecyclerAdapter() = innerBinding.fragmentList.adapter as? ContactsAdapter
 
     private fun showAddFavoritesDialog() {
-        SelectContactsDialog(activity!!, allContacts, true, false) { addedContacts, removedContacts ->
-            ContactsHelper(activity as SimpleActivity).apply {
-                addFavorites(addedContacts)
-                removeFavorites(removedContacts)
+        val owner=activity as? MainActivity ?: return
+        if(!owner.currentListUsable()) return
+        SelectContactsDialog(owner,allContacts,true,false,verifiedListSnapshot=true) { added,removed ->
+            val changed=added+removed
+            if(changed.isEmpty()) return@SelectContactsDialog
+            val wanted=added.mapTo(hashSetOf()) { it.id to it.isPrivate() }
+            // The picker callback runs off-main and closes its dialog on the main thread.
+            owner.runOnUiThread {
+                owner.window.decorView.postDelayed({
+                    owner.withCurrentContacts(changed) { fresh ->
+                        org.fossify.commons.helpers.ensureBackgroundThread {
+                            fresh.forEach { contact -> owner.updateContactFavorite(contact,
+                                if((contact.id to contact.isPrivate()) in wanted) 1 else 0) }
+                            owner.refreshContacts(TAB_FAVORITES)
+                        }
+                    }
+                },100)
             }
-
-            (activity as? MainActivity)?.refreshContacts(TAB_FAVORITES)
         }
     }
 
-    fun setupContactsFavoritesAdapter(contacts: List<Contact>, publishRows: Boolean) {
+    fun setupContactsFavoritesAdapter(contacts: List<Contact>, publishRows: Boolean, prepared:Boolean=false) {
         favouriteContacts = contacts
         if (publishRows) setupViewVisibility(favouriteContacts.isNotEmpty())
         val currAdapter = getRecyclerAdapter()
@@ -84,7 +96,10 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                     (activity as RefreshContactsListener).contactClicked(it as Contact)
                 },
                 profileIconClick = {
-                    activity?.viewContact(it as Contact)
+                    val contact=it as Contact
+                    val owner=activity
+                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.viewContact(rows.single()) }
+                    else owner?.viewContact(contact)
                 }
             ).apply {
                 innerBinding.fragmentList.adapter = this
@@ -107,7 +122,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 showPhoneNumbers = context.config.showPhoneNumbers
                 showContactThumbnails = context.config.showContactThumbnails
                 this.viewType = viewType
-                if (publishRows) updateItems(favouriteContacts)
+                if (publishRows) if(prepared) replacePreparedRows(favouriteContacts) else updateItems(favouriteContacts)
             }
         }
     }

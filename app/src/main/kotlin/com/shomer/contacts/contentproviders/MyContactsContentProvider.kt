@@ -13,6 +13,7 @@ import com.google.gson.Gson
 import org.fossify.commons.helpers.LocalContactsHelper
 import org.fossify.commons.helpers.MyContactsContentProvider
 import com.shomer.contacts.extensions.config
+import com.shomer.contacts.helpers.ContactsChanges
 
 class MyContactsContentProvider : ContentProvider() {
     override fun insert(uri: Uri, contentValues: ContentValues?) = null
@@ -41,6 +42,8 @@ class MyContactsContentProvider : ContentProvider() {
                 )
             )
 
+            // Both intentional opt-out (empty) and actual rows can be invalidated without PII.
+            runCatching { matrixCursor.setNotificationUri(app.contentResolver, ContactsChanges.companionUri) }
             // A verified companion can distinguish intentional opt-out (empty) from unavailable (null).
             if (!mayShare) return matrixCursor
             val favoritesOnly = selectionArgs?.getOrNull(0)?.equals("1") ?: false

@@ -384,6 +384,69 @@ def import_large_vcard_and_scroll_it():
     assert not missing, (f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
                          f"{sorted(missing)[:10]}; on screen: {last}")
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
+    # Warm reopen retains the same process but not an old Activity. Require real rows,
+    # and the implementation's privacy-safe fast-path timing marker rather than emulator speed.
+    shell("logcat", "-c")
+    original_pid = shell("pidof", PACKAGE)
+    assert original_pid, "Contacts not running"
+    key("HOME")
+    time.sleep(1)
+    launcher()
+    wait_until("warm visit uses actual imported contact rows", shows_imported)
+    assert shell("pidof", PACKAGE) == original_pid, "warm fixture unexpectedly lost its process"
+    log = shell("logcat", "-d", "-s", "ContactListTiming:D")
+    assert "warm=true" in log, log[-1500:]
+    # Mutation from a second app/provider while the Contacts activity is absent invalidates
+    # that warm snapshot. The new row must appear, never the old-only cached list.
+    key("HOME")
+    adb("root")
+    adb("wait-for-device")
+    add_contact("Aaa00Fresh", "2025590999")
+    launcher()
+    wait_until("provider mutation visible after warm reopen", lambda ui: any(
+        "Aaa00Fresh" in n.get("text", "") for n in resource(ui,"item_contact_name")))
+    log = shell("logcat", "-d", "-s", "ContactListTiming:D")
+    assert "preview_ms=" in log and "first_rows_ms=" in log, log[-2000:]
+    # In the SAME foreground Activity, leave an unchanged contact focused while a
+    # second provider mutation replaces its snapshot. Equal-content rows still
+    # require current object ownership; neither scrolling nor a new Activity
+    # should be needed to activate the old visible holder.
+    walk_to("Aaa00Fresh")
+    add_contact("Aaa00Next", "2025590998")
+    wait_until("second mutation published beside the unchanged focused row", lambda ui: any(
+        "Aaa00Next" in n.get("text", "") for n in resource(ui, "item_contact_name")))
+    def unchanged_row_focused(ui):
+        matches = [box(n) for n in resource(ui, "item_contact_name") if n.get("text") == "Aaa00Fresh"]
+        focus = [box(n) for n in ui if n.get("focused") == "true"]
+        return any(l <= x and t <= y and r >= z and b >= w
+                   for l,t,r,b in focus for x,y,z,w in matches)
+    wait_until("unchanged exact row retains focus after refresh", unchanged_row_focused)
+    shell("input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
+    wait_until("unchanged refreshed row opens its actual action menu", lambda ui: (
+        has_text(ui,"Edit contact") and has_text(ui,"Share")))
+    key("BACK")
+    # Return to ordinary shell before subsequent URI-grant fixtures.
+    adb("unroot")
+    time.sleep(3)
+    adb("wait-for-device")
+    print("PASS: warm process reuse and provider invalidation of the retained list",flush=True)
+
+    # Android permission revocation kills the previous process. The next visit must not
+    # recover system contacts from a disk cache or display them before permission is granted.
+    read_permission="android.permission.READ_CONTACTS"
+    shell("pm", "revoke", PACKAGE, read_permission)
+    shell("pm", "set-permission-flags", PACKAGE, read_permission, "user-set", "user-fixed")
+    try:
+        launcher()
+        nodes=wait_until("denied Android contacts: an actual empty resting list",
+                         lambda ui: has_text(ui,"No contacts found"))
+        assert not any(n.get("text","").startswith(("Aaa","Aab","ShomerCIFixture")) for n in resource(nodes,"item_contact_name"))
+        assert not resource(nodes,"item_contact_name"), nodes
+        print("PASS: denied READ_CONTACTS never resurrects prior system phonebook rows",flush=True)
+    finally:
+        shell("pm","clear-permission-flags",PACKAGE,read_permission,"user-fixed")
+        shell("pm","grant",PACKAGE,read_permission)
+
 
 
 # Automatic backup: everything on the phone unless the owner unticked it.

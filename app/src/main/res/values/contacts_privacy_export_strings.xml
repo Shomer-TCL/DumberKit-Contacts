@@ -24,4 +24,6 @@
     <string name="contacts_retry_load">Reload contacts</string>
     <string name="contacts_group_members_changed">Group members or their details changed. Review the group and try again.</string>
     <item name="dpad_retry_contacts" type="id" />
+    <string name="contacts_loading_preview">Loading contacts…</string>
+    <string name="contacts_row_changed">This contact changed. Refreshing the list.</string>
 </resources>

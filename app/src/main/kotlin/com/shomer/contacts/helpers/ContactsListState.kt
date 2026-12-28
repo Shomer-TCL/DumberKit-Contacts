@@ -38,6 +38,8 @@ internal class ContactsListState {
         return true
     }
 
+    fun invalidateSnapshot() { signature=null; groupGeneration++ }
+
     fun search(text: String): Boolean {
         val next = text.trim().replace(whitespace, " ")
         if (next == query) return false

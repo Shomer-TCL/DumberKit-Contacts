@@ -1,10 +1,25 @@
 package com.shomer.contacts.helpers
 
-/**
- * Set when the app changes contacts the system can't tell the contact list about (contacts stored only in the
- * app's own database, edits). The list reloads on its next resume when this or a system contacts change is pending.
- */
+import android.content.Context
+import android.net.Uri
+import com.shomer.contacts.App
+import com.shomer.contacts.BuildConfig
+
+/** Process generation: a committed mutation invalidates even when no Activity owns the list. */
 object ContactsChanges {
-    @Volatile
-    var pending = false
+    @Volatile private var app: App? = null
+    internal fun attach(application:App) { app=application }
+    @Volatile var pending = false
+        set(value) {
+            field=value
+            if(value) app?.let { it.contactLists.invalidate(); notifyCompanion(it) }
+        }
+
+    internal val companionUri:Uri
+        get()=Uri.parse("content://${BuildConfig.APPLICATION_ID}.contactsprovider/contacts")
+
+    /** Wake verified companions to re-query; no names, numbers, contact IDs or policy payload. */
+    internal fun notifyCompanion(context:Context) {
+        runCatching { context.contentResolver.notifyChange(companionUri,null) }
+    }
 }

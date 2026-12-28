@@ -43,7 +43,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
         }
     }
 
-    fun setupContactsAdapter(contacts: List<Contact>, publishRows: Boolean) {
+    fun setupContactsAdapter(contacts: List<Contact>, publishRows: Boolean, prepared:Boolean=false) {
         if (publishRows) setupViewVisibility(contacts.isNotEmpty())
         val currAdapter = innerBinding.fragmentList.adapter
 
@@ -63,7 +63,10 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                     (activity as RefreshContactsListener).contactClicked(it as Contact)
                 },
                 profileIconClick = {
-                    activity?.viewContact(it as Contact)
+                    val contact=it as Contact
+                    val owner=activity
+                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.viewContact(rows.single()) }
+                    else owner?.viewContact(contact)
                 }
             ).apply {
                 innerBinding.fragmentList.adapter = this
@@ -77,7 +80,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 startNameWithSurname = context.config.startNameWithSurname
                 showPhoneNumbers = context.config.showPhoneNumbers
                 showContactThumbnails = context.config.showContactThumbnails
-                if (publishRows) updateItems(contacts)
+                if (publishRows) if(prepared) replacePreparedRows(contacts) else updateItems(contacts)
             }
         }
     }

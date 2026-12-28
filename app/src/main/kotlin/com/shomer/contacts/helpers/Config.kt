@@ -5,6 +5,7 @@ import org.fossify.commons.helpers.BaseConfig
 import org.fossify.commons.helpers.SHOW_TABS
 
 class Config(context: Context) : BaseConfig(context) {
+    private val application=context.applicationContext
     companion object {
         fun newInstance(context: Context) = Config(context)
     }
@@ -12,7 +13,11 @@ class Config(context: Context) : BaseConfig(context) {
     /** Separate from the upstream preference, which older Shomer builds forced on. */
     var sharePrivateContactsExternally: Boolean
         get() = prefs.getBoolean("share_private_with_verified_phone_v3", false)
-        set(enabled) = prefs.edit().putBoolean("share_private_with_verified_phone_v3", enabled).apply()
+        set(enabled) {
+            if(enabled==sharePrivateContactsExternally) return
+            prefs.edit().putBoolean("share_private_with_verified_phone_v3", enabled).apply()
+            ContactsChanges.notifyCompanion(application)
+        }
 
     /** Keys only by default: touches are ignored in the whole app unless this is on (Settings). */
     var dpadTouchEnabled: Boolean

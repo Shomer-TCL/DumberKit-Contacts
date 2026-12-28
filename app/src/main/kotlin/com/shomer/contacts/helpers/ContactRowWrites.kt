@@ -64,14 +64,14 @@ internal fun Context.deletePrivateContactSnapshot(original: Contact): Boolean {
         local.deleteContactIds(mutableListOf(original.id.toLong()))
         check(local.getContactWithId(original.id) == null)
         true
-    })
+    }).also { if(it) ContactsChanges.pending=true }
 }
 
 internal fun Context.updateContactFavorite(contact: Contact, starred: Int): Boolean {
     if (contact.isPrivate()) {
         val helper = LocalContactsHelper(this)
         helper.toggleFavorites(arrayOf(contact.id), starred == 1)
-        return helper.getContactWithId(contact.id)?.starred == starred
+        return (helper.getContactWithId(contact.id)?.starred == starred).also { if(it) ContactsChanges.pending=true }
     }
     val uri = getCurrentAggregateUri(contact) ?: return false
     val values = ContentValues().apply { put(Contacts.STARRED, starred) }
@@ -82,7 +82,7 @@ internal fun Context.updateContactRingtone(contact: Contact, path: String): Bool
     if (contact.isPrivate()) {
         val helper = LocalContactsHelper(this)
         helper.updateRingtone(contact.id, path)
-        return helper.getContactWithId(contact.id)?.ringtone == path
+        return (helper.getContactWithId(contact.id)?.ringtone == path).also { if(it) ContactsChanges.pending=true }
     }
     val uri = getCurrentAggregateUri(contact) ?: return false
     val values = ContentValues().apply { put(Contacts.CUSTOM_RINGTONE, path) }

@@ -20,6 +20,7 @@ import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
@@ -37,6 +38,7 @@ import org.fossify.commons.interfaces.StartReorderDragListener
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.contacts.R
+import com.shomer.contacts.activities.MainActivity
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.activities.ViewContactActivity
 import com.shomer.contacts.dialogs.CreateNewGroupDialog
@@ -67,6 +69,15 @@ class ContactsAdapter(
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
     private val contactRecycler = recyclerView
+    private var rowGeneration=0L
+    private var hydratedActions:Map<Pair<Int,Boolean>,Contact>?=null
+    private fun identity(c:Contact)=c.id to c.isPrivate()
+
+    private companion object {
+        val rowDiffs=java.util.concurrent.ThreadPoolExecutor(1,1,15L,java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.ArrayBlockingQueue(8),java.util.concurrent.ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+    }
+
     private val contactKeys = ContactSelectionKeys()
     private val shortcutRequests = ContactLoadGeneration()
 
@@ -86,6 +97,7 @@ class ContactsAdapter(
 
     init {
         setupDragListener(true)
+        if(activity is MainActivity) setHasStableIds(true)
 
         if (enableDrag) {
             touchHelper = ItemTouchHelper(ItemMoveCallback(this, viewType == VIEW_TYPE_GRID))
@@ -122,10 +134,23 @@ class ContactsAdapter(
     }
 
     override fun actionItemPressed(id: Int) {
-        if (selectedKeys.isEmpty()) {
-            return
-        }
+        if(selectedKeys.isEmpty()) return
+        val owner=activity as? MainActivity
+        if(owner!=null && id!=R.id.cab_select_all) {
+            val selected=getSelectedItems()
+            val keys=selectedKeys.toSet()
+            val displayed=selected.associateBy(::identity)
+            owner.withCurrentContacts(selected, {
+                selectedKeys.toSet()==keys && contactRecycler.adapter===this &&
+                    getSelectedItems().all { displayed[identity(it)]===it }
+            }) { fresh ->
+                hydratedActions=fresh.associateBy(::identity)
+                try { executeAction(id) } finally { hydratedActions=null }
+            }
+        } else executeAction(id)
+    }
 
+    private fun executeAction(id:Int) {
         when (id) {
             R.id.cab_edit -> editContact()
             R.id.cab_select_all -> selectAll()
@@ -190,14 +215,65 @@ class ContactsAdapter(
             }
         }
         bindViewHolder(holder)
+        (activity as? MainActivity)?.noteVisibleListRow(contactRecycler)
     }
 
     override fun getItemCount() = contactItems.size
+    override fun getItemId(position:Int):Long = if(activity is MainActivity)
+        contactItems.getOrNull(position)?.let { (it.id.toLong() shl 1) + (if(it.isPrivate()) 1L else 0L) } ?: RecyclerView.NO_ID
+        else super.getItemId(position)
 
-    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { selectionKey(it) == key }
+    /** Main list already compared content signatures on its worker. Do not hash the entire
+     * contact model twice on the main thread; calculate row diffs away from it. */
+    fun replacePreparedRows(newItems:List<Contact>) {
+        val request=++rowGeneration
+        val old=contactItems.toList()
+        val next=newItems.toList()
+        val anchor=contactRecycler.focusedAdapterPosition().let { old.getOrNull(it)?.let(::identity) }
+        val nav=(activity as? MainActivity)?.rowFocusGeneration()
+        fun apply(diff:DiffUtil.DiffResult?) {
+            if(request!=rowGeneration || activity.isDestroyed || activity.isFinishing || contactRecycler.adapter!==this) return
+            finishActMode()
+            contactKeys.clear()
+            contactItems=next.toMutableList()
+            textToHighlight=""
+            if(diff!=null) diff.dispatchUpdatesTo(this) else notifyDataSetChanged()
+            if(anchor!=null && activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav) {
+                val focused=activity.currentFocus
+                if(focused==null || contactRecycler.findContainingItemView(focused)!=null) {
+                    val position=contactItems.indexOfFirst { identity(it)==anchor }
+                    if(position>=0) contactRecycler.post {
+                        if(request==rowGeneration && contactRecycler.adapter===this &&
+                            activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav &&
+                            (activity.currentFocus?.let { contactRecycler.findContainingItemView(it)!=null } ?: true)) contactRecycler.focusItem(position)
+                    }
+                }
+            }
+        }
+        if(old.isEmpty()) { apply(null); return }
+        try {
+            rowDiffs.execute {
+                val diff=runCatching { DiffUtil.calculateDiff(object:DiffUtil.Callback() {
+                    override fun getOldListSize()=old.size
+                    override fun getNewListSize()=next.size
+                    override fun areItemsTheSame(a:Int,b:Int)=identity(old[a])==identity(next[b])
+                    // The holder's click, profile and long-OK handlers close over the exact
+                    // bound object. Equal values from a fresh snapshot still require a bind;
+                    // accepting old closures by ID would bypass the generation guard.
+                    override fun areContentsTheSame(a:Int,b:Int)=!next[b].isPrivate() && old[a]===next[b]
+                },false) }.getOrNull()
+                activity.runOnUiThread { apply(diff) }
+            }
+        } catch(_:java.util.concurrent.RejectedExecutionException) { apply(null) }
+    }
+
+    private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { selectionKey(it) == key }?.let { hydratedActions?.get(identity(it)) ?: it }
 
     fun updateItems(newItems: List<Contact>, highlightText: String = "") {
-        if (newItems.hashCode() != contactItems.hashCode()) {
+        rowGeneration++
+        val ownershipChanged = activity is MainActivity &&
+            (newItems.size != contactItems.size || newItems.indices.any { newItems[it] !== contactItems[it] })
+        if (ownershipChanged || newItems.hashCode() != contactItems.hashCode()) {
             finishActMode()
             contactKeys.clear()
             contactItems = newItems.toMutableList()
@@ -209,11 +285,19 @@ class ContactsAdapter(
         }
     }
 
-    private fun showContactActions(anchor: View, contact: Contact) {
-        val openedBinding = anchor.getTag(R.id.dpad_contact_binding) ?: return
-        val isStarred = contact.starred == 1
-        fun stillOwnsRow() = !activity.isFinishing && !activity.isDestroyed && anchor.isAttachedToWindow &&
-            anchor.getTag(R.id.dpad_contact_binding) === openedBinding && contactItems.any { it === contact }
+    private fun showContactActions(anchor: View, visual: Contact) {
+        val openedBinding=anchor.getTag(R.id.dpad_contact_binding) ?: return
+        fun owns()=!activity.isFinishing && !activity.isDestroyed && anchor.isAttachedToWindow &&
+            anchor.getTag(R.id.dpad_contact_binding)===openedBinding && contactItems.any { it===visual }
+        val owner=activity as? MainActivity
+        if(owner!=null) owner.withCurrentContacts(listOf(visual),::owns) { fresh ->
+            showResolvedActions(anchor,visual,fresh.single(),::owns)
+        } else showResolvedActions(anchor,visual,visual,::owns)
+    }
+
+    private fun showResolvedActions(anchor:View,visual:Contact,contact:Contact,owns:()->Boolean) {
+        val isStarred=contact.starred==1
+        fun stillOwnsRow() = owns() && ((activity as? MainActivity)?.currentListUsable()!=false)
 
         activity.dpadPopupMenu(anchor).apply {
             menu.apply {
@@ -358,13 +442,13 @@ class ContactsAdapter(
         val selected = getSelectedItems()
         if (selected.isEmpty()) return
         val keys = selectedKeys.toSet()
-        val recordsByKey = selected.associateBy(::selectionKey)
+        val recordsByKey = contactItems.filter { selectedKeys.contains(selectionKey(it)) }.associateBy(::selectionKey)
         fun selectionStillCurrent(): Boolean {
             if (activity.isFinishing || activity.isDestroyed || !contactRecycler.isAttachedToWindow ||
                 contactRecycler.adapter !== this || selectedKeys.toSet() != keys) return false
-            return getSelectedItems().let { current ->
+            return contactItems.filter { selectedKeys.contains(selectionKey(it)) }.let { current ->
                 current.size == selected.size && current.all { recordsByKey[selectionKey(it)] === it }
-            }
+            } && ((activity as? MainActivity)?.currentListUsable()!=false)
         }
 
         var didOpen = false
@@ -404,7 +488,9 @@ class ContactsAdapter(
 
     private fun createShortcut() {
         val contact = getSelectedItems().singleOrNull() ?: return
-        createShortcut(contact) { isSameShortcutSelection(contact, getSelectedItems()) }
+        val displayed=contactItems.firstOrNull { identity(it)==identity(contact) }
+        createShortcut(contact) { displayed!=null && contactItems.filter { selectedKeys.contains(selectionKey(it)) }.singleOrNull()===displayed &&
+            ((activity as? MainActivity)?.currentListUsable()!=false) }
     }
 
     @SuppressLint("NewApi")
@@ -475,7 +561,8 @@ class ContactsAdapter(
         }
     }
 
-    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(selectionKey(it)) } as ArrayList<Contact>
+    private fun getSelectedItems() = contactItems.filter { selectedKeys.contains(selectionKey(it)) }
+        .mapTo(ArrayList()) { hydratedActions?.get(identity(it)) ?: it }
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
@@ -546,11 +633,25 @@ class ContactsAdapter(
                 val placeholderImage =
                     SimpleContactsHelper(context).getContactLetterIcon(fullName).toDrawable(resources)
                 if (contact.photoUri.isEmpty() && contact.photo == null) {
-                    findViewById<ImageView>(org.fossify.commons.R.id.item_contact_image).setImageDrawable(placeholderImage)
+                    val image=findViewById<ImageView>(org.fossify.commons.R.id.item_contact_image)
+                    Glide.with(activity).clear(image)
+                    image.setImageDrawable(placeholderImage)
+                    val owner=activity as? MainActivity
+                    if(contact.isPrivate() && owner!=null) {
+                        val token=view.getTag(R.id.dpad_contact_binding)
+                        owner.loadPrivateListThumbnail(contact) { bitmap ->
+                            if(token===view.getTag(R.id.dpad_contact_binding) && view.isAttachedToWindow &&
+                                owner.currentListUsable() && showContactThumbnails) {
+                                Glide.with(owner).load(bitmap).apply(RequestOptions.circleCropTransform())
+                                    .diskCacheStrategy(DiskCacheStrategy.NONE).skipMemoryCache(true).into(image)
+                            } else bitmap.recycle()
+                        }
+                    }
                 } else {
                     val options = RequestOptions()
                         .signature(ObjectKey(contact.getSignatureKey()))
-                        .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                        .diskCacheStrategy(if(contact.isPrivate()) DiskCacheStrategy.NONE else DiskCacheStrategy.RESOURCE)
+                        .skipMemoryCache(contact.isPrivate())
                         .error(placeholderImage)
                         .centerCrop()
 
@@ -588,6 +689,7 @@ class ContactsAdapter(
     override fun onChange(position: Int) = contactItems.getOrNull(position)?.getBubbleText() ?: ""
 
     override fun onRowMoved(fromPosition: Int, toPosition: Int) {
+        rowGeneration++
         activity.config.isCustomOrderSelected = true
 
         if (fromPosition < toPosition) {

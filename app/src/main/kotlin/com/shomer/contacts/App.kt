@@ -32,14 +32,25 @@ import com.shomer.contacts.theme.ShomerTheme
 import com.shomer.contacts.helpers.removeModdedAppWarning
 import com.shomer.contacts.dpad.installSoftKeys
 import com.shomer.contacts.helpers.VCardImportJobs
+import com.shomer.contacts.helpers.ContactListRepository
+import com.shomer.contacts.helpers.ContactsChanges
 
 private const val ICON_ALIASES_MIGRATED = "dumberkit_red_icon_v3"
 
 class App : FossifyApp() {
     internal val vCardImportJobs by lazy { VCardImportJobs(this) }
+    internal val contactLists by lazy { ContactListRepository(this) }
+
+    override fun onTrimMemory(level:Int) {
+        // UI_HIDDEN is a normal warm reopen; real memory pressure drops the snapshot.
+        if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+            level!=android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) contactLists.trim()
+        super.onTrimMemory(level)
+    }
 
     override fun onCreate() {
         super.onCreate()
+        ContactsChanges.attach(this)
         // every activity, Commons' too: TCL's MenuBar never shows
         com.shomer.contacts.helpers.TclMenuBar.install(this)
         com.shomer.contacts.helpers.OneCopy.install(this)
