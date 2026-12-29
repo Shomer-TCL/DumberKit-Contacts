@@ -272,12 +272,14 @@ jobs:
           if [[ -n "$PRIVACY_REPAIR" ]]; then
             test "$INPUT_RUN" = 52419342394
             test "$INPUT_COMMIT" = 3ce4d3ace34f1e8385cc705334b2ea4e98f21ed9
-            git fetch --no-tags --depth=3 origin "$GITHUB_SHA"
-            test "$(git show -s --format=%P "$GITHUB_SHA")" = c0302cc0460fa07afce04029a0b2fa6fc7daf1e0
+            git fetch --no-tags --depth=4 origin "$GITHUB_SHA"
+            test "$(git show -s --format=%P "$GITHUB_SHA")" = 120c7bd7913b28f982af78fe523ec30de7212d04
+            test "$(git show -s --format=%P 120c7bd7913b28f982af78fe523ec30de7212d04)" = c0302cc0460fa07afce04029a0b2fa6fc7daf1e0
             test "$(git show -s --format=%P c0302cc0460fa07afce04029a0b2fa6fc7daf1e0)" = "$INPUT_COMMIT"
-            test "$(git diff --name-only c0302cc0460fa07afce04029a0b2fa6fc7daf1e0 "$GITHUB_SHA")" = .github/workflows/android-e2e.yml
+            test "$(git diff --name-only c0302cc0460fa07afce04029a0b2fa6fc7daf1e0 120c7bd7913b28f982af78fe523ec30de7212d04)" = .github/workflows/android-e2e.yml
+            diff -u <(printf '%s\n' .github/workflows/android-e2e.yml tools/ci/android_smoke.py) <(git diff --name-only 120c7bd7913b28f982af78fe523ec30de7212d04 "$GITHUB_SHA")
             diff -u <(printf '%s\n' .github/workflows/android-e2e.yml tools/ci/android-e2e.sh tools/ci/android_smoke.py) <(git diff --name-only "$INPUT_COMMIT" "$GITHUB_SHA")
-            echo "Exact two-commit fixture/guard lineage; runtime unchanged. No rebuild."
+            echo "Exact three-commit fixture/guard lineage; runtime unchanged. No rebuild."
             exit 0
           fi
           # Exact earlier fixture + transport commits have already proved

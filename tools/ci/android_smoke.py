@@ -547,7 +547,7 @@ def import_large_vcard_and_scroll_it():
     adb("wait-for-device")
     print("PASS: warm process reuse and provider invalidation of the retained list",flush=True)
 
-    verify_denied_read_contacts("Aaa00Fresh")
+    verify_denied_read_contacts("Aaa00Fresh","Aaa00Next")
 
 
 def runtime_permission_granted(permission):
@@ -563,7 +563,7 @@ def read_contacts_granted():
     return runtime_permission_granted("android.permission.READ_CONTACTS")
 
 
-def verify_denied_read_contacts(expected_name):
+def verify_denied_read_contacts(expected_name,*other_names):
     # Caller has already seen a real granted system-contact list in this
     # process (including a verified same-PID warm reopen). Revoke Android's
     # permission for real, verify the prior process terminates, then handle
@@ -574,7 +574,8 @@ def verify_denied_read_contacts(expected_name):
     had_write=runtime_permission_granted(write_permission)
     old_pid=shell("pidof",PACKAGE)
     assert old_pid,"No warmed Contacts process"
-    wait_until("granted warm list before revoke",lambda ui:has_text(ui,expected_name))
+    expected_names=(expected_name,)+other_names
+    wait_until("granted warm list before revoke",lambda ui:all(has_text(ui,name) for name in expected_names))
     try:
         shell("pm","revoke","--user","0",PACKAGE,read_permission)
         print("PASS: real Android READ_CONTACTS revoke command",flush=True)
@@ -612,7 +613,7 @@ def verify_denied_read_contacts(expected_name):
                 deny=[n for n in controller if n.get("resource-id","").endswith((":id/permission_deny_button",":id/permission_deny_and_dont_ask_again_button"))
                       and n.get("enabled")=="true" and n.get("clickable")=="true"]
                 if deny:
-                    assert "contacts" in message, ("unexpected permission prompt",message)
+                    assert "access your contacts" in message, ("unexpected permission prompt",message)
                     assert not denied_prompt,"Android unexpectedly requested permission again"
                     assert len(deny)==1,deny
                     l,t,r,b=box(deny[0])
@@ -636,8 +637,9 @@ def verify_denied_read_contacts(expected_name):
     assert read_contacts_granted(),"READ_CONTACTS grant restoration failed"
     assert runtime_permission_granted(write_permission)==had_write,"WRITE_CONTACTS original grant not restored"
     launcher()
-    wait_until("original granted provider row still available after regrant",lambda ui:has_text(ui,expected_name))
-    print("PASS: original provider row restored after genuine Android regrant",flush=True)
+    wait_until("original granted provider rows still available after regrant",
+               lambda ui:all(has_text(ui,name) for name in expected_names))
+    print("PASS: original provider rows restored after genuine Android regrant",flush=True)
 
 
 def set_fixture_adb_mode(uid,command):
@@ -661,6 +663,65 @@ def set_fixture_adb_mode(uid,command):
     assert shell("id","-u")==str(uid),f"emulator adb did not reach UID {uid}"
 
 
+def seed_privacy_contacts():
+    # adb shell assembles arguments into a shell command. Use no-space names
+    # and explicit StructuredName DATA2 plus number data; identify each exact
+    # newly inserted raw row, never guess by maximum ID.
+    raw_uri="content://com.android.contacts/raw_contacts"
+    data_uri="content://com.android.contacts/data"
+    def raw_ids():
+        found=rows(content("query","--uri",raw_uri,"--projection","_id","--where","deleted=0"))
+        return {int(re.search(r"\b_id=(\d+)",row).group(1)) for row in found}
+    def checked_insert(uri,*binds):
+        output=content("insert","--uri",uri,*binds)
+        assert not re.search(r"\b(?:Error|Exception|Usage)\b",output,re.I),output
+    baseline=raw_ids()
+    raw_contact_ids=set()
+    aggregate_ids=set()
+    fixtures=(("Aaa01Privacy","2025590901"),("Aaa02Privacy","2025590902"))
+    for name,number in fixtures:
+        assert re.fullmatch(r"[A-Za-z0-9]+",name) and re.fullmatch(r"[0-9]+",number)
+        before=raw_ids()
+        checked_insert(raw_uri,"--bind","starred:i:0")
+        after=raw_ids()
+        fresh=after-before
+        assert before<=after and len(fresh)==1,(before,after)
+        raw=fresh.pop()
+        assert raw not in raw_contact_ids
+        raw_contact_ids.add(raw)
+        checked_insert(data_uri,"--bind","raw_contact_id:i:"+str(raw),"--bind","mimetype:s:vnd.android.cursor.item/name",
+                       "--bind","data1:s:"+name,"--bind","data2:s:"+name)
+        checked_insert(data_uri,"--bind","raw_contact_id:i:"+str(raw),"--bind","mimetype:s:vnd.android.cursor.item/phone_v2",
+                       "--bind","data1:s:"+number,"--bind","data2:i:2")
+        exact=rows(content("query","--uri",data_uri,"--projection","raw_contact_id:mimetype:data1:data2",
+                           "--where","raw_contact_id="+str(raw)))
+        assert len(exact)==2,exact
+        assert sum("mimetype=vnd.android.cursor.item/name" in row and "data1="+name in row and "data2="+name in row for row in exact)==1,exact
+        assert sum("mimetype=vnd.android.cursor.item/phone_v2" in row and "data1="+number in row for row in exact)==1,exact
+        # Wait for Android contact aggregation; require the actual PhoneLookup
+        # result to contain precisely one distinct aggregate with exact name
+        # and number, and never have another synthetic number share that ID.
+        deadline=time.monotonic()+15
+        hit=[]
+        while time.monotonic()<deadline:
+            hit=rows(content("query","--uri","content://com.android.contacts/phone_lookup/"+number,
+                             "--projection","_id:display_name:number"))
+            if hit and all(re.search(r"\bdisplay_name="+re.escape(name)+r"(?:,|$)",row) and
+                           re.search(r"\bnumber="+re.escape(number)+r"(?:,|$)",row) for row in hit):
+                ids={int(re.search(r"\b_id=(\d+)",row).group(1)) for row in hit}
+                if len(ids)==1:
+                    aggregate=ids.pop()
+                    assert aggregate not in aggregate_ids,hit
+                    aggregate_ids.add(aggregate)
+                    break
+            time.sleep(.3)
+        else:
+            raise AssertionError(f"synthetic provider name/number not verified: {name}, {hit}")
+    assert len(raw_contact_ids)==len(aggregate_ids)==2
+    assert raw_ids()==baseline|raw_contact_ids,(baseline,raw_contact_ids,raw_ids())
+    print("PASS: exactly two distinct newly inserted raw contacts, exact name/number rows and distinct PhoneLookup aggregates",flush=True)
+
+
 def privacy_only_fixture():
     # This exact retained-APK scenario needs warmed system rows, not another
     # full 300-row traversal. The previous full run's substantive traversal,
@@ -672,16 +733,12 @@ def privacy_only_fixture():
     shell("wm","density","120")
     set_fixture_adb_mode(0,"root")
     add_mediatek_local_account_row()
-    add_contact("Aaa01 Privacy","2025590901")
-    add_contact("Aaa02 Privacy","2025590902")
-    for name,number in (("Aaa01 Privacy","2025590901"),("Aaa02 Privacy","2025590902")):
-        hit=rows(content("query","--uri","content://com.android.contacts/phone_lookup/"+number,"--projection","display_name"))
-        assert hit and name in hit[0],(name,hit)
+    seed_privacy_contacts()
     set_fixture_adb_mode(2000,"unroot")
     assert read_contacts_granted()
     launcher()
-    wait_until("actual granted synthetic contacts",lambda ui:has_text(ui,"Aaa01 Privacy") and has_text(ui,"Aaa02 Privacy"))
-    walk_to("Aaa01 Privacy")
+    wait_until("actual granted synthetic contacts",lambda ui:has_text(ui,"Aaa01Privacy") and has_text(ui,"Aaa02Privacy"))
+    walk_to("Aaa01Privacy")
     pid=shell("pidof",PACKAGE)
     assert pid
     shell("logcat","-c")
@@ -689,12 +746,12 @@ def privacy_only_fixture():
     wait_until("fresh visit Back leaves Contacts list",lambda ui:not resource(ui,"main_title"))
     assert shell("pidof",PACKAGE)==pid,"Back killed the warm process"
     launcher()
-    wait_until("same-PID warm synthetic list",lambda ui:has_text(ui,"Aaa01 Privacy") and has_text(ui,"Aaa02 Privacy"))
+    wait_until("same-PID warm synthetic list",lambda ui:has_text(ui,"Aaa01Privacy") and has_text(ui,"Aaa02Privacy"))
     assert shell("pidof",PACKAGE)==pid
     log=shell("logcat","-d","-s","ContactListTiming:D")
     assert "warm=true" in log and "first_rows_ms=" in log,log[-2000:]
     print("PASS: synthetic same-PID warm list populated before permission revoke",flush=True)
-    verify_denied_read_contacts("Aaa01 Privacy")
+    verify_denied_read_contacts("Aaa01Privacy","Aaa02Privacy")
 
 
 
