@@ -311,8 +311,18 @@ def import_vcard_and_find_it():
             assert hit and f"Aaa{i:02d} Imported" in hit[0], (number, hit)
 
     press_dialog_button("import status")
-    wait_until("imported contacts in the Contacts list", lambda ui: shows_imported(ui) and not has_text(
-        ui, "No contacts found"))
+    # Import can keep the previously focused exact contact instead of jumping
+    # to row 1. Establish the real imported rows are in the current list, then
+    # physically walk toward the first imported contact without recreating it.
+    wait_until("imported contacts in the Contacts list", lambda ui: any(
+        re.fullmatch(r"Aaa\d{2} Imported", n.get("text", "")) for n in resource(ui, "item_contact_name"))
+        and not has_text(ui, "No contacts found"))
+    for _ in range(IMPORT_COUNT + 3):
+        if shows_imported(steady_snapshot()):
+            break
+        key("DPAD_UP")
+    else:
+        raise AssertionError("Aaa01 was not reachable by D-pad from the retained import viewport")
     shell("am", "force-stop", PACKAGE)
     launcher()
     wait_until("imported contacts after process restart", shows_imported)
@@ -384,18 +394,27 @@ def import_large_vcard_and_scroll_it():
     assert not missing, (f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
                          f"{sorted(missing)[:10]}; on screen: {last}")
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
-    # Warm reopen retains the same process but not an old Activity. Require real rows,
-    # and the implementation's privacy-safe fast-path timing marker rather than emulator speed.
+    # Traversal intentionally takes several minutes and leaves the viewport at
+    # Aab300. Establish a fresh cold process + top-of-list snapshot before
+    # testing the distinct same-process warm path within its two-minute TTL.
+    shell("am", "force-stop", PACKAGE)
+    launcher()
+    wait_until("fresh cold list after complete 300-row traversal", shows_imported)
+    # Warm reopen must create a new MainActivity in the same process; HOME
+    # alone can legitimately resume the exact old Activity without any read.
+    # Actual Back from the first focused row exits the list, not the process.
+    walk_to("Aaa01 Imported")
     shell("logcat", "-c")
     original_pid = shell("pidof", PACKAGE)
     assert original_pid, "Contacts not running"
-    key("HOME")
-    time.sleep(1)
+    key("BACK")
+    wait_until("first-row Back leaves the Contacts list", lambda ui: not resource(ui, "main_title"))
+    assert shell("pidof", PACKAGE) == original_pid, "Back unexpectedly killed the warm process"
     launcher()
     wait_until("warm visit uses actual imported contact rows", shows_imported)
     assert shell("pidof", PACKAGE) == original_pid, "warm fixture unexpectedly lost its process"
     log = shell("logcat", "-d", "-s", "ContactListTiming:D")
-    assert "warm=true" in log, log[-1500:]
+    assert "warm=true" in log and "first_rows_ms=" in log, log[-1500:]
     # Mutation from a second app/provider while the Contacts activity is absent invalidates
     # that warm snapshot. The new row must appear, never the old-only cached list.
     key("HOME")
@@ -403,8 +422,14 @@ def import_large_vcard_and_scroll_it():
     adb("wait-for-device")
     add_contact("Aaa00Fresh", "2025590999")
     launcher()
-    wait_until("provider mutation visible after warm reopen", lambda ui: any(
-        "Aaa00Fresh" in n.get("text", "") for n in resource(ui,"item_contact_name")))
+    # The inserted row sorts immediately above the old top anchor. Wait for the
+    # real list, then use Up if the preserved viewport starts at Aaa01.
+    def fresh_visible(ui):
+        return any(n.get("text") == "Aaa00Fresh" for n in resource(ui, "item_contact_name"))
+    nodes=wait_until("retained viewport after provider mutation", lambda ui: fresh_visible(ui) or shows_imported(ui))
+    if not fresh_visible(nodes):
+        key("DPAD_UP")
+    wait_until("provider mutation visible after warm reopen", fresh_visible)
     log = shell("logcat", "-d", "-s", "ContactListTiming:D")
     assert "preview_ms=" in log and "first_rows_ms=" in log, log[-2000:]
     # In the SAME foreground Activity, leave an unchanged contact focused while a

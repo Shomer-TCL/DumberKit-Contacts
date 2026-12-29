@@ -317,7 +317,34 @@ def still(why, given, phone=None):
         need(good, f"{why}: what was typed is still there: {seen}")
 
 
+def ime_shown():
+    # Android 11 InputMethodManagerService's actual on-screen-input visibility.
+    # mShowRequested/mInputMethodWindow existence alone are not proof of a visible IME.
+    values = re.findall(r"\bmInputShown=(true|false)\b", sh("dumpsys input_method"))
+    assert values and len(set(values)) == 1, ("ambiguous IME visibility", values)
+    return values[0] == "true"
+
+
 def interruptions(given, phone):
+    if not OLD:
+        # Emulator input text can leave a visible software keyboard on the
+        # number field even after disabling IMEs. Isolate the actual editor
+        # Back test from that system UI, without retrying an editor Back.
+        editor = front()
+        assert in_form() and editor.startswith(PKG + "/"), editor
+        draft = values("contact_first_name"), values("contact_number")
+        assert draft[0] == [given] and (phone is None or any(
+            phone == re.sub(r"\D", "", shown) for shown in draft[1])), draft
+        visible = ime_shown()
+        print("Editor Back fixture: IME visibly shown before Back:", visible, flush=True)
+        if visible:
+            key("BACK")
+            until("verified visible IME dismissed", lambda: not ime_shown(), 10)
+            assert front() == editor and in_form(), front()
+            assert not text("(?i)Discard edits")(ui()), "IME dismissal unexpectedly opened a discard prompt"
+            assert (values("contact_first_name"), values("contact_number")) == draft, "draft changed on IME dismissal"
+            print("Editor Back fixture: visible IME dismissed; exact same editor and draft", flush=True)
+        assert not ime_shown(), "Editor Back requires the software keyboard already hidden"
     key("BACK")
     until("the question about saving", lambda: text("(?i)Discard edits")(ui()))
     shot("typing-back")
