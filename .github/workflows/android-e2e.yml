@@ -137,8 +137,18 @@ jobs:
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
         run: |
           set -euo pipefail
-          # Allow only the two test/workflow files changed by this fixture repair.
-          git fetch --no-tags --depth=1 origin "$INPUT_COMMIT"
+          # This retry is the exact transport-only child of the earlier
+          # fixture repair, itself the direct child of the original APK source.
+          if [[ -n "$RESPONSIVENESS_REPAIR" ]]; then
+            git fetch --no-tags --depth=3 origin "$GITHUB_SHA"
+            test "$(git show -s --format=%P "$GITHUB_SHA")" = 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a
+            test "$(git show -s --format=%P 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a)" = "$INPUT_COMMIT"
+            test "$(git diff --name-only 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a "$GITHUB_SHA")" = .github/workflows/android-e2e.yml
+            echo "Exact two-step fixture/transport lineage verified."
+          else
+            git fetch --no-tags --depth=1 origin "$INPUT_COMMIT"
+          fi
+          # Net original→retry changes must remain the exact allowed fixture paths.
           git diff --name-only "$INPUT_COMMIT" "$GITHUB_SHA" > "$RUNNER_TEMP/repair-changes"
           python3 - "$RUNNER_TEMP/repair-changes" <<'PYCODE'
           import os, sys
@@ -300,10 +310,14 @@ jobs:
               "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/18098102903/zip" -o "$archive"
             echo "80c4b7ea822903a28fcbbaf36fa3e9a2a55dd10d0516f39fb38621433537fc59  $archive" | sha256sum -c -
             test "$(stat -c %s "$archive")" = 31006609
-            # Exact root files only, no path traversal or substituted fixture.
-            cmp <(unzip -Z1 "$archive" | sort) <(printf '%s\n' SHA256SUMS caller.apk commit.txt debug.apk run.txt | sort)
+            # Exact root files only, including the original caller's APK v4
+            # signature sidecar. The sidecar is not in SHA256SUMS (only *.apk
+            # was recorded), so independently pin it as well.
+            cmp <(unzip -Z1 "$archive" | sort) <(printf '%s\n' SHA256SUMS caller.apk caller.apk.idsig commit.txt debug.apk run.txt | sort)
             mkdir -p "$QA_INPUTS"
             unzip -q "$archive" -d "$QA_INPUTS"
+            echo "2c639d85661a936947edb8fbc13b073a933f569282d1eac9fd79a6ef38efca8d  $QA_INPUTS/caller.apk.idsig" | sha256sum -c -
+            test "$(stat -c %s "$QA_INPUTS/caller.apk.idsig")" = 5479
           else
             gh run download "$INPUT_RUN" --repo "$GITHUB_REPOSITORY" --name contacts-e2e-inputs --dir "$QA_INPUTS"
           fi
