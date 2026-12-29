@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       repair_responsiveness_run:
-        description: 'Explicit completed Contacts 0.1.9 run ID 52409551840, fixture-only failed-group recheck using the retained APK'
+        description: 'Explicit original Contacts 0.1.9 run 52409551840, remaining fixture-only failures using the same retained APK'
         type: string
         default: ''
   pull_request:
@@ -105,7 +105,42 @@ jobs:
               assert all(jobs[i]["conclusion"] == (
                   "failure" if i in wanted or i == 162131291145 else "success")
                   for i in expected)
-              groups = [expected[i].split(" / ")[1] for i in expected if i in wanted]
+              # The second completed QA run proved the editor fixture on the
+              # same binary. Only its two actual remaining native failures
+              # are permitted in the next retest, never the successful editor.
+              retest_id = 52414474250
+              retest_sha = "911a719a431bdc932b84b283bef6c4cba8b68abd"
+              retest_base = f"repos/{repo}/actions/runs/{retest_id}"
+              retest = api(retest_base)
+              assert retest["id"] == retest_id and retest["head_sha"] == retest_sha
+              assert retest["head_branch"] == "shulem-contacts-responsiveness-dec29"
+              assert retest["event"] == "workflow_dispatch" and retest["run_attempt"] == 1
+              assert retest["status"] == "completed" and retest["conclusion"] == "failure"
+              assert retest["path"] == ".github/workflows/android-e2e.yml"
+              observed = api(retest_base + "/jobs?filter=all&per_page=100")
+              prior_expected = {
+                  162134414810: ("Build Contacts QA APKs and fixtures once", "success"),
+                  162134483518: ("Android 11 / core-backup", "failure"),
+                  162134483495: ("Android 11 / large-list", "failure"),
+                  162134483770: ("Android 11 / edit-debug", "success"),
+                  162140936400: ("Require selected Contacts 0.1.9 fixture retests", "failure"),
+              }
+              prior_jobs = {j["id"]: j for j in observed["jobs"]}
+              assert observed["total_count"] == len(prior_expected) == len(prior_jobs)
+              assert set(prior_jobs) == set(prior_expected)
+              assert all((prior_jobs[i]["name"], prior_jobs[i]["conclusion"]) == pair and
+                         prior_jobs[i]["status"] == "completed" and prior_jobs[i]["run_id"] == retest_id and
+                         prior_jobs[i]["head_sha"] == retest_sha and prior_jobs[i]["run_attempt"] == 1
+                         for i, pair in prior_expected.items())
+              def step_result(job, name):
+                  return next(s["conclusion"] for s in prior_jobs[job]["steps"] if s["name"] == name)
+              assert step_result(162134414810, "Verify prior completed QA and exact runtime source for fixture-only repair") == "success"
+              assert step_result(162134414810, "Build and check the selected FOSS APK only once") == "skipped"
+              assert step_result(162134414810, "Share exact native inputs") == "skipped"
+              for i in (162134483518, 162134483495, 162134483770):
+                  assert step_result(i, "Download and verify the exact shared build") == "success"
+              assert step_result(162134483770, "Exercise this group on an independent wiped Android 11 emulator") == "success"
+              groups = ["core-backup", "large-list"]
               asset = api(f"repos/{repo}/actions/artifacts/18098102903")
               assert asset["name"] == "contacts-e2e-inputs" and not asset["expired"]
               assert asset["size_in_bytes"] == 31006609 and asset["digest"] == "sha256:80c4b7ea822903a28fcbbaf36fa3e9a2a55dd10d0516f39fb38621433537fc59"
@@ -137,14 +172,17 @@ jobs:
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
         run: |
           set -euo pipefail
-          # This retry is the exact transport-only child of the earlier
-          # fixture repair, itself the direct child of the original APK source.
+          # Exact earlier fixture + transport commits have already proved
+          # editor success. Only this direct child may repair the two remaining
+          # fixture lanes, with no change to the editor or runtime.
           if [[ -n "$RESPONSIVENESS_REPAIR" ]]; then
-            git fetch --no-tags --depth=3 origin "$GITHUB_SHA"
-            test "$(git show -s --format=%P "$GITHUB_SHA")" = 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a
+            git fetch --no-tags --depth=4 origin "$GITHUB_SHA"
+            test "$(git show -s --format=%P "$GITHUB_SHA")" = 911a719a431bdc932b84b283bef6c4cba8b68abd
+            test "$(git show -s --format=%P 911a719a431bdc932b84b283bef6c4cba8b68abd)" = 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a
             test "$(git show -s --format=%P 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a)" = "$INPUT_COMMIT"
-            test "$(git diff --name-only 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a "$GITHUB_SHA")" = .github/workflows/android-e2e.yml
-            echo "Exact two-step fixture/transport lineage verified."
+            test "$(git diff --name-only 88fe12c1808cfb0efe08a3bdef3bfbbbf48aa43a 911a719a431bdc932b84b283bef6c4cba8b68abd)" = .github/workflows/android-e2e.yml
+            diff -u <(printf '%s\n' .github/workflows/android-e2e.yml tools/ci/android_smoke.py) <(git diff --name-only 911a719a431bdc932b84b283bef6c4cba8b68abd "$GITHUB_SHA")
+            echo "Exact three-step fixture/transport lineage; editor unchanged."
           else
             git fetch --no-tags --depth=1 origin "$INPUT_COMMIT"
           fi
@@ -379,6 +417,6 @@ jobs:
           if [[ "$REPAIR" == true ]]; then
             echo "Passed both scoped fixture repairs with prior run 52383922443 inputs; not a standalone full run."
           elif [[ -n "$RESPONSIVENESS_REPAIR" ]]; then
-            echo "Passed three scoped fixture retests with exact original run 52409551840 inputs."
-            echo "Not a standalone full run: original build and copies success were verified separately."
+            echo "Passed two remaining scoped fixture retests with exact original run 52409551840 inputs."
+            echo "Not a standalone full run: original build/copies success and exact editor retest 52414474250 success verified separately."
           fi

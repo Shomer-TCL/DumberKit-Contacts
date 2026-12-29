@@ -311,18 +311,50 @@ def import_vcard_and_find_it():
             assert hit and f"Aaa{i:02d} Imported" in hit[0], (number, hit)
 
     press_dialog_button("import status")
-    # Import can keep the previously focused exact contact instead of jumping
-    # to row 1. Establish the real imported rows are in the current list, then
-    # physically walk toward the first imported contact without recreating it.
-    wait_until("imported contacts in the Contacts list", lambda ui: any(
-        re.fullmatch(r"Aaa\d{2} Imported", n.get("text", "")) for n in resource(ui, "item_contact_name"))
-        and not has_text(ui, "No contacts found"))
-    for _ in range(IMPORT_COUNT + 3):
-        if shows_imported(steady_snapshot()):
-            break
+    # Import preserves the old viewport. Toolbar Up deliberately does nothing,
+    # so use the existing keypad Back jump-to-first only if first row is absent.
+    imported_ui = wait_until("imported contacts in the Contacts list", lambda ui: (
+        has_text(ui, "Contacts") and any(
+            re.fullmatch(r"Aaa\d{2} Imported", n.get("text", "")) for n in resource(ui, "item_contact_name"))
+        and not has_text(ui, "No contacts found")))
+    try:
+        def focus_name(ui):
+            # Focus can be on the row container or a child. Match the actual
+            # visible contact frame, never the whole list or a guessed index.
+            def contains(a, b):
+                l, t, r, btm = box(a)
+                x, y, z, w = box(b)
+                return l <= x and t <= y and r >= z and btm >= w
+            for frame in resource(ui, "item_contact_frame"):
+                if any(n.get("focused") == "true" and contains(frame, n) for n in ui):
+                    return next((n.get("text") for n in resource(ui, "item_contact_name")
+                                 if contains(frame, n)), None)
+            return None
+        if not shows_imported(imported_ui):
+            key("BACK")
+            wait_until("physical Back jumps to exact Aaa01 without leaving list",
+                       lambda ui: has_text(ui, "Contacts") and focus_name(ui) == "Aaa01 Imported")
+        else:
+            # If the first row is already visible, reach it using real D-pad
+            # focus movement (Down from toolbar, Up from a later list row).
+            for _ in range(IMPORT_COUNT + 3):
+                focused = focus_name(steady_snapshot())
+                if focused == "Aaa01 Imported":
+                    break
+                key("DPAD_UP" if focused else "DPAD_DOWN")
+            else:
+                raise AssertionError("Exact visible Aaa01 never got D-pad focus")
+        key("DPAD_DOWN")
+        wait_until("Down advances to exact second imported contact",
+                   lambda ui: focus_name(ui) == "Aaa02 Imported")
         key("DPAD_UP")
-    else:
-        raise AssertionError("Aaa01 was not reachable by D-pad from the retained import viewport")
+        wait_until("Up returns to exact first imported contact",
+                   lambda ui: focus_name(ui) == "Aaa01 Imported")
+    except Exception:
+        print("Import keypad failure focus and viewport:", [(n.get("resource-id"), n.get("text"), n.get("bounds"))
+              for n in steady_snapshot() if n.get("focused") == "true" or n.get("text")], flush=True)
+        screenshot("import-keypad-failure")
+        raise
     shell("am", "force-stop", PACKAGE)
     launcher()
     wait_until("imported contacts after process restart", shows_imported)
@@ -374,25 +406,45 @@ def import_large_vcard_and_scroll_it():
     launcher()
     wait_until("the list before scrolling", shows_imported)
 
-    # Walk the whole list with the D-pad: every imported contact must appear as a row.
-    # The names before them (the first import) come first, so stop only when the screen no longer moves.
+    # Three or four readable names can fit on a 240×320 screen; a five-key
+    # batch can move past an intermediate name between UI dumps. Observe at
+    # most two physical row steps at a time, without using provider/search
+    # results as evidence that a contact was actually reachable in the list.
     missing = {f"Aab{i:03d}" for i in range(1, LARGE_COUNT + 1)}
-    last, still, step = None, 0, 0
-    while missing and still < 8 and step < 450:
-        step += 1
-        shell("input", "keyevent", *["KEYCODE_DPAD_DOWN"] * 5)  # fewer than a screenful of rows
-        time.sleep(0.2)
-        try:
-            texts = [node.get("text") for node in snapshot() if node.get("text")]
-        except (ET.ParseError, subprocess.SubprocessError):
-            continue
-        still = still + 1 if texts == last else 0
-        last = texts
-        missing -= {match.group() for text in texts if (match := re.match(r"Aab\d{3}", text))}
-        if step % 20 == 1:
-            print(f"scroll step {step}: {LARGE_COUNT - len(missing)} of {LARGE_COUNT} seen; on screen:", texts[:8], flush=True)
-    assert not missing, (f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
-                         f"{sorted(missing)[:10]}; on screen: {last}")
+    step = 0
+    last = None
+    for direction in ("DPAD_DOWN", "DPAD_UP"):
+        # A bounded reverse traversal is only needed if some names weren't
+        # observed on descent. It must remain on the exact same real list.
+        still = 0
+        previous = None
+        for _ in range(750):
+            if not missing or still >= 8:
+                break
+            step += 1
+            shell("input", "keyevent", *["KEYCODE_" + direction] * 2)
+            time.sleep(0.2)
+            try:
+                nodes = snapshot()
+                texts = [n.get("text") for n in nodes if n.get("text")]
+            except (ET.ParseError, subprocess.SubprocessError):
+                continue
+            still = still + 1 if texts == previous else 0
+            previous = last = texts
+            missing -= {match.group() for n in resource(nodes, "item_contact_name")
+                        if (match := re.match(r"Aab\d{3}", n.get("text", "")))}
+            if step % 20 == 1:
+                print(f"scroll {direction} step {step}: {LARGE_COUNT - len(missing)} of {LARGE_COUNT} seen; on screen:",
+                      texts[:8], flush=True)
+        if not missing:
+            break
+        print(f"{direction} traversal reached its bound; still missing: {sorted(missing)}", flush=True)
+    if missing:
+        print("Large-list failure focus and viewport:", [(n.get("resource-id"), n.get("text"), n.get("bounds"))
+              for n in steady_snapshot() if n.get("focused") == "true" or n.get("text")], flush=True)
+        screenshot("large-list-traversal-failure")
+        raise AssertionError(f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
+                             f"{sorted(missing)}; on screen: {last}")
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
     # Traversal intentionally takes several minutes and leaves the viewport at
     # Aab300. Establish a fresh cold process + top-of-list snapshot before
