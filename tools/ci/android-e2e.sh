@@ -57,6 +57,10 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb install -g "$QA_INPUTS/debug.apk"
       SHOMER_CONTACTS_GROUP=large-list python3 tools/ci/android_smoke.py
       ;;
+    privacy-only)
+      adb install -g "$QA_INPUTS/debug.apk"
+      SHOMER_CONTACTS_GROUP=privacy-only python3 tools/ci/android_smoke.py
+      ;;
     copies)
       adb install -g "$QA_INPUTS/debug.apk"
       SHOMER_CONTACTS_GROUP=copies-fixture python3 tools/ci/android_smoke.py

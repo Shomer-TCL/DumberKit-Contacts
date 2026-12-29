@@ -19,6 +19,10 @@ on:
         description: 'Explicit original Contacts 0.1.9 run 52409551840, remaining fixture-only failures using the same retained APK'
         type: string
         default: ''
+      repair_privacy_run:
+        description: 'Explicit Contacts 0.1.9 full run 52419342394 attempt 2; only final Android 11 permission-denial fixture on exact retained APK'
+        type: string
+        default: ''
   pull_request:
     branches: [main]
   push:
@@ -48,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         with:
           distribution: temurin
           java-version: '17'
@@ -59,6 +63,7 @@ jobs:
           EDIT_CHECK: ${{ inputs.edit_check }}
           REPAIR: ${{ inputs.repair_failed_groups }}
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
+          PRIVACY_REPAIR: ${{ inputs.repair_privacy_run }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PYCODE'
@@ -67,7 +72,90 @@ jobs:
           input_run = os.environ["GITHUB_RUN_ID"]
           input_commit = os.environ["GITHUB_SHA"]
           requested = os.environ.get("RESPONSIVENESS_REPAIR", "")
-          if requested:
+          privacy = os.environ.get("PRIVACY_REPAIR", "")
+          if privacy:
+              assert privacy == "52419342394" and not requested and not repair
+              assert not os.environ["COPIES_VERSION"] and os.environ["EDIT_CHECK"] != "true"
+              assert os.environ["GITHUB_REF"] == "refs/heads/shulem-contacts-responsiveness-dec29"
+              input_run = privacy
+              input_commit = "3ce4d3ace34f1e8385cc705334b2ea4e98f21ed9"
+              repo = os.environ["GITHUB_REPOSITORY"]
+              base = f"repos/{repo}/actions/runs/{input_run}"
+              def api(path):
+                  return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+              run = api(base)
+              assert run["id"] == int(input_run) and run["head_sha"] == input_commit
+              assert run["head_branch"] == "shulem-contacts-responsiveness-dec29"
+              assert run["event"] == "workflow_dispatch" and run["run_attempt"] == 2
+              assert run["status"] == "completed" and run["conclusion"] == "failure"
+              assert run["path"] == ".github/workflows/android-e2e.yml"
+              expected = {
+                  "Build Contacts QA APKs and fixtures once": (162151024150,162163290436,"success"),
+                  "Android 11 / core-backup": (162152703790,162163287668,"success"),
+                  "Android 11 / copies": (162152703809,162163246235,"success"),
+                  "Android 11 / edit-debug": (162152703817,162163247303,"success"),
+                  "Android 11 / large-list": (162152703755,162163244438,"failure"),
+                  "Require all planned Contacts QA groups": (162162279120,162170756993,"failure"),
+              }
+              attempts = {}
+              for attempt in (1,2):
+                  prior = api(f"{base}/attempts/{attempt}/jobs?per_page=100")
+                  jobs = {j["name"]:j for j in prior["jobs"]}
+                  assert prior["total_count"] == len(expected) == len(jobs)
+                  assert set(jobs) == set(expected)
+                  for name,(first,second,result) in expected.items():
+                      job = jobs[name]
+                      assert job["id"] == (first if attempt==1 else second)
+                      assert job["status"] == "completed" and job["conclusion"] == result
+                      assert job["run_id"] == int(input_run) and job["head_sha"] == input_commit
+                      assert job["run_attempt"] == attempt
+                  attempts[attempt]=jobs
+              def step(job,name):
+                  return next(s for s in job["steps"] if s["name"] == name)
+              # The rerun copied successful job timestamps/steps from attempt 1;
+              # only the failed large-list and dependent aggregate ran again.
+              for name,(_,_,result) in expected.items():
+                  one,two=attempts[1][name],attempts[2][name]
+                  if result=="success":
+                      assert (one["started_at"],one["completed_at"]) == (two["started_at"],two["completed_at"])
+                      assert one["steps"] == two["steps"]
+                  else:
+                      assert one["started_at"] != two["started_at"]
+              build=attempts[1]["Build Contacts QA APKs and fixtures once"]
+              assert step(build,"Build and check the selected FOSS APK only once")["conclusion"]=="success"
+              assert step(build,"Share exact native inputs")["conclusion"]=="success"
+              for attempt in (1,2):
+                  for name in ("Android 11 / core-backup","Android 11 / copies","Android 11 / edit-debug","Android 11 / large-list"):
+                      assert step(attempts[attempt][name],"Download and verify the exact shared build")["conclusion"]=="success"
+              # Verify the actual original job logs, not just conclusions. The
+              # second run reached every substantive real native assertion and
+              # failed only at the unsupported API-30 permission flag command.
+              def logs(job):
+                  return subprocess.check_output(["gh","api",f"repos/{repo}/actions/jobs/{job}/logs"],text=True,errors="replace")
+              first_log=logs(162152703755)
+              assert "adb: unable to connect for root: closed" in first_log
+              assert "60 added, 0 failed, 0 uncertain, 0 already present." in first_log
+              later_log=logs(162163244438)
+              markers=[
+                  "PASS: imported 300 more contacts and saw every one of them in the Contacts list",
+                  "PASS: same-PID warm list reopen used the retained snapshot",
+                  "background provider insert : observer and fresh preview verified",
+                  "foreground provider insert : observer and fresh preview verified",
+                  "PASS: warm process reuse and provider invalidation of the retained list",
+                  "shell(\"pm\", \"set-permission-flags\", PACKAGE, read_permission, \"user-set\", \"user-fixed\")",
+                  "returned non-zero exit status 255.",
+              ]
+              last=-1
+              for marker in markers:
+                  last=later_log.find(marker,last+1)
+                  assert last>=0, marker
+              assert "PASS: denied READ_CONTACTS never resurrects prior system phonebook rows" not in later_log
+              asset=api(f"repos/{repo}/actions/artifacts/18101816858")
+              assert asset["id"]==18101816858 and asset["name"]=="contacts-e2e-inputs" and not asset["expired"]
+              assert asset["size_in_bytes"]==31022992 and asset["digest"]=="sha256:d02dc08426717fd5b37f88f24080be0192efcb31439efb469075bcb7bd5616e8"
+              assert asset["workflow_run"]["id"]==int(input_run) and asset["workflow_run"]["head_sha"]==input_commit
+              groups=["privacy-only"]
+          elif requested:
               assert requested == "52409551840" and not repair
               assert not os.environ["COPIES_VERSION"] and os.environ["EDIT_CHECK"] != "true"
               assert os.environ["GITHUB_REF"] == "refs/heads/shulem-contacts-responsiveness-dec29"
@@ -164,14 +252,24 @@ jobs:
               print("input_commit=" + input_commit, file=f)
           PYCODE
       - name: Verify prior completed QA and exact runtime source for fixture-only repair
-        if: inputs.repair_failed_groups == true || inputs.repair_responsiveness_run != ''
+        if: inputs.repair_failed_groups == true || inputs.repair_responsiveness_run != '' || inputs.repair_privacy_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_RUN: ${{ steps.plan.outputs.input_run }}
           INPUT_COMMIT: ${{ steps.plan.outputs.input_commit }}
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
+          PRIVACY_REPAIR: ${{ inputs.repair_privacy_run }}
         run: |
           set -euo pipefail
+          if [[ -n "$PRIVACY_REPAIR" ]]; then
+            test "$INPUT_RUN" = 52419342394
+            test "$INPUT_COMMIT" = 3ce4d3ace34f1e8385cc705334b2ea4e98f21ed9
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+            test "$(git show -s --format=%P "$GITHUB_SHA")" = "$INPUT_COMMIT"
+            diff -u <(printf '%s\n' .github/workflows/android-e2e.yml tools/ci/android-e2e.sh tools/ci/android_smoke.py) <(git diff --name-only "$INPUT_COMMIT" "$GITHUB_SHA")
+            echo "Exact runtime unchanged; only three permission fixture CI paths changed. No rebuild."
+            exit 0
+          fi
           # Exact earlier fixture + transport commits have already proved
           # editor success. Only this direct child may repair the two remaining
           # fixture lanes, with no change to the editor or runtime.
@@ -220,7 +318,7 @@ jobs:
           # The native jobs alone download and verify the prior run's manifest and APKs.
           echo "Repair uses prior exact binary; no Gradle or signing step."
       - name: Restore Gradle, wrapper and pinned Maven caches
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         id: shomer_dependencies
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -235,7 +333,7 @@ jobs:
             shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-contacts-
             shomer-deps-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-gradle9.7.1-agp9.4.1-android-e2e-
       - name: Build and check the selected FOSS APK only once
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         env:
           COPIES_VERSION: ${{ inputs.copies_on_release }}
           EDIT_CHECK: ${{ inputs.edit_check }}
@@ -249,7 +347,7 @@ jobs:
             bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
           fi
       - name: Save dependency cache from successful trusted build
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == '' && github.event_name != 'pull_request' && steps.shomer_dependencies.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
@@ -259,7 +357,7 @@ jobs:
             ~/.m2/repository/org/robolectric/android-all-instrumented
           key: ${{ steps.shomer_dependencies.outputs.cache-primary-key }}
       - name: Package exact APKs and caller fixture, not runner signing keys
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         env:
           COPIES_VERSION: ${{ inputs.copies_on_release }}
           EDIT_CHECK: ${{ inputs.edit_check }}
@@ -287,7 +385,7 @@ jobs:
           printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
           (cd "$out"; sha256sum -- *.apk commit.txt run.txt > SHA256SUMS)
       - name: Share exact native inputs
-        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: contacts-e2e-inputs
@@ -297,7 +395,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Keep host unit-test evidence
-        if: always() && inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == ''
+        if: always() && inputs.repair_failed_groups != true && inputs.repair_responsiveness_run == '' && inputs.repair_privacy_run == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: contacts-unit-tests-attempt-${{ github.run_attempt }}
@@ -340,7 +438,22 @@ jobs:
           INPUT_COMMIT: ${{ needs.build.outputs.input_commit }}
         run: |
           set -euo pipefail
-          if [[ "$INPUT_RUN" == 52409551840 ]]; then
+          if [[ "$INPUT_RUN" == 52419342394 && "$SHOMER_CHECKS" == privacy-only ]]; then
+            test "$INPUT_COMMIT" = 3ce4d3ace34f1e8385cc705334b2ea4e98f21ed9
+            archive="$RUNNER_TEMP/contacts-exact-privacy-inputs.zip"
+            curl --fail --silent --show-error --location --retry 3 \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/18101816858/zip" -o "$archive"
+            echo "d02dc08426717fd5b37f88f24080be0192efcb31439efb469075bcb7bd5616e8  $archive" | sha256sum -c -
+            test "$(stat -c %s "$archive")" = 31022992
+            cmp <(unzip -Z1 "$archive" | sort) <(printf '%s\n' SHA256SUMS caller.apk caller.apk.idsig commit.txt debug.apk run.txt | sort)
+            mkdir -p "$QA_INPUTS"
+            unzip -q "$archive" -d "$QA_INPUTS"
+            printf '%s\n' \
+              "b25381bb09620994bca262c07379ad731478858baf5a9dfe1d29fa5fd644e3ae  $QA_INPUTS/debug.apk" \
+              "64e40995180de0e4071fb7c47174632e23ad2dbe1889a12078174393f0ea3888  $QA_INPUTS/caller.apk" \
+              "f49f79ba186479a9739b22a11bcaed5eced0562ce1fcb20cd3e58a1e77cb3fc0  $QA_INPUTS/caller.apk.idsig" | sha256sum -c -
+          elif [[ "$INPUT_RUN" == 52409551840 ]]; then
             test "$INPUT_COMMIT" = e1a762017c789b4b1827ac688fd44a36a185f351
             archive="$RUNNER_TEMP/contacts-exact-0.1.9.zip"
             curl --fail --silent --show-error --location --retry 3 \
@@ -365,7 +478,7 @@ jobs:
           sha256sum -c SHA256SUMS
           cmp SHA256SUMS <(sha256sum -- *.apk commit.txt run.txt)
           case "$SHOMER_CHECKS" in
-            core-backup|large-list|edit-debug) test -f debug.apk ;;
+            core-backup|large-list|edit-debug|privacy-only) test -f debug.apk ;;
             copies) test -f debug.apk && test -f caller.apk ;;
             copies-old) test -f old.apk && test -f caller.apk ;;
             edit-old) test -f old.apk ;;
@@ -402,7 +515,7 @@ jobs:
           retention-days: 7
 
   all-qa:
-    name: ${{ inputs.repair_responsiveness_run != '' && 'Require selected Contacts 0.1.9 fixture retests' || 'Require all planned Contacts QA groups' }}
+    name: ${{ inputs.repair_privacy_run != '' && 'Require exact retained Contacts privacy check' || (inputs.repair_responsiveness_run != '' && 'Require selected Contacts 0.1.9 fixture retests' || 'Require all planned Contacts QA groups') }}
     runs-on: ubuntu-24.04
     needs: [build, android-11]
     if: always()
@@ -412,9 +525,12 @@ jobs:
           GROUPS: ${{ needs.android-11.result }}
           REPAIR: ${{ inputs.repair_failed_groups }}
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
+          PRIVACY_REPAIR: ${{ inputs.repair_privacy_run }}
         run: |
           test "$BUILD" = success && test "$GROUPS" = success
-          if [[ "$REPAIR" == true ]]; then
+          if [[ -n "$PRIVACY_REPAIR" ]]; then
+            echo "Exact retained 0.1.9 Android 11 permission-denial fixture passed; original build, core, copies, editor, and substantive large-list attempts were verified separately."
+          elif [[ "$REPAIR" == true ]]; then
             echo "Passed both scoped fixture repairs with prior run 52383922443 inputs; not a standalone full run."
           elif [[ -n "$RESPONSIVENESS_REPAIR" ]]; then
             echo "Passed two remaining scoped fixture retests with exact original run 52409551840 inputs."

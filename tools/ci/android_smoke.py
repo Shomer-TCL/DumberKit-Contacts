@@ -29,13 +29,14 @@ def key(name):
     shell("input", "keyevent", "KEYCODE_" + name)
 
 
-def snapshot():
+def raw_snapshot():
     shell("rm", "-f", DUMP_PATH)
     shell("uiautomator", "dump", DUMP_PATH)
-    return [
-        node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")
-        if node.get("package") == PACKAGE
-    ]
+    return [node.attrib for node in ET.fromstring(adb("exec-out", "cat", DUMP_PATH)).iter("node")]
+
+
+def snapshot():
+    return [node for node in raw_snapshot() if node.get("package") == PACKAGE]
 
 
 def resource(nodes, name):
@@ -546,21 +547,154 @@ def import_large_vcard_and_scroll_it():
     adb("wait-for-device")
     print("PASS: warm process reuse and provider invalidation of the retained list",flush=True)
 
-    # Android permission revocation kills the previous process. The next visit must not
-    # recover system contacts from a disk cache or display them before permission is granted.
+    verify_denied_read_contacts("Aaa00Fresh")
+
+
+def runtime_permission_granted(permission):
+    # Android 11 lacks pm set/clear-permission-flags. Query the actual user
+    # runtime permission state, rather than inventing a permission flag.
+    report=shell("dumpsys","package",PACKAGE)
+    matches=re.findall(r"^\s*"+re.escape(permission)+r":\s+granted=(true|false)\b",report,re.M)
+    assert len(matches)==1, ("Permission grant state missing/ambiguous",permission,matches)
+    return matches[0]=="true"
+
+
+def read_contacts_granted():
+    return runtime_permission_granted("android.permission.READ_CONTACTS")
+
+
+def verify_denied_read_contacts(expected_name):
+    # Caller has already seen a real granted system-contact list in this
+    # process (including a verified same-PID warm reopen). Revoke Android's
+    # permission for real, verify the prior process terminates, then handle
+    # the actual framework denial dialog on the next visit if it is shown.
     read_permission="android.permission.READ_CONTACTS"
-    shell("pm", "revoke", PACKAGE, read_permission)
-    shell("pm", "set-permission-flags", PACKAGE, read_permission, "user-set", "user-fixed")
+    write_permission="android.permission.WRITE_CONTACTS"
+    assert read_contacts_granted(),"READ_CONTACTS was not granted in warm fixture"
+    had_write=runtime_permission_granted(write_permission)
+    old_pid=shell("pidof",PACKAGE)
+    assert old_pid,"No warmed Contacts process"
+    wait_until("granted warm list before revoke",lambda ui:has_text(ui,expected_name))
     try:
+        shell("pm","revoke","--user","0",PACKAGE,read_permission)
+        print("PASS: real Android READ_CONTACTS revoke command",flush=True)
+        # Simulate denial of the actual Contacts permission group. Do not
+        # leave a sibling WRITE grant that Android may use to auto-grant READ.
+        if had_write:
+            shell("pm","revoke","--user","0",PACKAGE,write_permission)
+        assert not runtime_permission_granted(write_permission)
+        assert not read_contacts_granted(),"READ_CONTACTS remained granted after revoke"
+        for _ in range(20):
+            if shell("pidof",PACKAGE,"||","true")!=old_pid:
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("Android did not end the old granted process on permission revoke")
         launcher()
-        nodes=wait_until("denied Android contacts: an actual empty resting list",
-                         lambda ui: has_text(ui,"No contacts found"))
-        assert not any(n.get("text","").startswith(("Aaa","Aab","ShomerCIFixture")) for n in resource(nodes,"item_contact_name"))
-        assert not resource(nodes,"item_contact_name"), nodes
+        deadline=time.monotonic()+40
+        denied_prompt=False
+        observed=[]
+        while time.monotonic()<deadline:
+            try:
+                observed=raw_snapshot()
+            except (ET.ParseError,subprocess.SubprocessError):
+                time.sleep(.4)
+                continue
+            app_nodes=[n for n in observed if n.get("package")==PACKAGE]
+            # No app list row is permitted at any observed time while the
+            # actual Android grant is absent, even underneath a prompt.
+            assert not resource(app_nodes,"item_contact_name"), ("stale denied contact rows",app_nodes)
+            if has_text(app_nodes,"No contacts found"):
+                break
+            controller=[n for n in observed if n.get("package","").endswith(".permissioncontroller")]
+            if controller:
+                message=" ".join(n.get("text","") for n in controller).lower()
+                deny=[n for n in controller if n.get("resource-id","").endswith((":id/permission_deny_button",":id/permission_deny_and_dont_ask_again_button"))
+                      and n.get("enabled")=="true" and n.get("clickable")=="true"]
+                if deny:
+                    assert "contacts" in message, ("unexpected permission prompt",message)
+                    assert not denied_prompt,"Android unexpectedly requested permission again"
+                    assert len(deny)==1,deny
+                    l,t,r,b=box(deny[0])
+                    assert r>l and b>t,deny[0]
+                    # This is the Android permission controller, not our
+                    # keypad-only app. Tap its actual, verified deny control.
+                    shell("input","tap",str((l+r)//2),str((t+b)//2))
+                    denied_prompt=True
+                    print("PASS: declined actual Android Contacts permission dialog",flush=True)
+            time.sleep(.4)
+        else:
+            raise AssertionError(f"Denied Contacts did not reach an actual empty resting list: {observed}")
+        assert not read_contacts_granted(),"READ_CONTACTS was unexpectedly granted"
+        nodes=wait_until("denied Android contacts: an actual empty resting list",lambda ui:has_text(ui,"No contacts found"))
+        assert not resource(nodes,"item_contact_name"),nodes
         print("PASS: denied READ_CONTACTS never resurrects prior system phonebook rows",flush=True)
     finally:
-        shell("pm","clear-permission-flags",PACKAGE,read_permission,"user-fixed")
-        shell("pm","grant",PACKAGE,read_permission)
+        shell("pm","grant","--user","0",PACKAGE,read_permission)
+        if had_write:
+            shell("pm","grant","--user","0",PACKAGE,write_permission)
+    assert read_contacts_granted(),"READ_CONTACTS grant restoration failed"
+    assert runtime_permission_granted(write_permission)==had_write,"WRITE_CONTACTS original grant not restored"
+    launcher()
+    wait_until("original granted provider row still available after regrant",lambda ui:has_text(ui,expected_name))
+    print("PASS: original provider row restored after genuine Android regrant",flush=True)
+
+
+def set_fixture_adb_mode(uid,command):
+    # Device-only synthetic fixture. Android emulator adbd may briefly close
+    # its transport while changing UID; require the actual UID and bound retries.
+    for _ in range(6):
+        try:
+            if shell("id","-u")==str(uid):
+                return
+        except subprocess.SubprocessError:
+            pass
+        try:
+            adb(command)
+        except subprocess.SubprocessError as error:
+            print("adb mode transition; waiting for emulator:",error,flush=True)
+        time.sleep(3)
+        try:
+            adb("wait-for-device")
+        except subprocess.SubprocessError:
+            pass
+    assert shell("id","-u")==str(uid),f"emulator adb did not reach UID {uid}"
+
+
+def privacy_only_fixture():
+    # This exact retained-APK scenario needs warmed system rows, not another
+    # full 300-row traversal. The previous full run's substantive traversal,
+    # far jump, mutation and unchanged-row activation results are verified
+    # independently before this specialized fixture is admitted.
+    assert_installed()
+    hide_soft_keyboard()
+    shell("wm","size","240x320")
+    shell("wm","density","120")
+    set_fixture_adb_mode(0,"root")
+    add_mediatek_local_account_row()
+    add_contact("Aaa01 Privacy","2025590901")
+    add_contact("Aaa02 Privacy","2025590902")
+    for name,number in (("Aaa01 Privacy","2025590901"),("Aaa02 Privacy","2025590902")):
+        hit=rows(content("query","--uri","content://com.android.contacts/phone_lookup/"+number,"--projection","display_name"))
+        assert hit and name in hit[0],(name,hit)
+    set_fixture_adb_mode(2000,"unroot")
+    assert read_contacts_granted()
+    launcher()
+    wait_until("actual granted synthetic contacts",lambda ui:has_text(ui,"Aaa01 Privacy") and has_text(ui,"Aaa02 Privacy"))
+    walk_to("Aaa01 Privacy")
+    pid=shell("pidof",PACKAGE)
+    assert pid
+    shell("logcat","-c")
+    key("BACK")
+    wait_until("fresh visit Back leaves Contacts list",lambda ui:not resource(ui,"main_title"))
+    assert shell("pidof",PACKAGE)==pid,"Back killed the warm process"
+    launcher()
+    wait_until("same-PID warm synthetic list",lambda ui:has_text(ui,"Aaa01 Privacy") and has_text(ui,"Aaa02 Privacy"))
+    assert shell("pidof",PACKAGE)==pid
+    log=shell("logcat","-d","-s","ContactListTiming:D")
+    assert "warm=true" in log and "first_rows_ms=" in log,log[-2000:]
+    print("PASS: synthetic same-PID warm list populated before permission revoke",flush=True)
+    verify_denied_read_contacts("Aaa01 Privacy")
 
 
 
@@ -1094,6 +1228,9 @@ def seed_imports_for_independent_group(group):
 
 def main():
     group = os.environ.get("SHOMER_CONTACTS_GROUP", "all")
+    if group=="privacy-only":
+        privacy_only_fixture()
+        return
     if group in ("large-list", "copies-fixture"):
         seed_imports_for_independent_group(group)
         return
