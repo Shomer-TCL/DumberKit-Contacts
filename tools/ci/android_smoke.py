@@ -318,27 +318,15 @@ def import_vcard_and_find_it():
             re.fullmatch(r"Aaa\d{2} Imported", n.get("text", "")) for n in resource(ui, "item_contact_name"))
         and not has_text(ui, "No contacts found")))
     try:
-        def focus_name(ui):
-            # Focus can be on the row container or a child. Match the actual
-            # visible contact frame, never the whole list or a guessed index.
-            def contains(a, b):
-                l, t, r, btm = box(a)
-                x, y, z, w = box(b)
-                return l <= x and t <= y and r >= z and btm >= w
-            for frame in resource(ui, "item_contact_frame"):
-                if any(n.get("focused") == "true" and contains(frame, n) for n in ui):
-                    return next((n.get("text") for n in resource(ui, "item_contact_name")
-                                 if contains(frame, n)), None)
-            return None
         if not shows_imported(imported_ui):
             key("BACK")
             wait_until("physical Back jumps to exact Aaa01 without leaving list",
-                       lambda ui: has_text(ui, "Contacts") and focus_name(ui) == "Aaa01 Imported")
+                       lambda ui: has_text(ui, "Contacts") and focused_contact_row(ui) == "Aaa01 Imported")
         else:
             # If the first row is already visible, reach it using real D-pad
             # focus movement (Down from toolbar, Up from a later list row).
             for _ in range(IMPORT_COUNT + 3):
-                focused = focus_name(steady_snapshot())
+                focused = focused_contact_row(steady_snapshot())
                 if focused == "Aaa01 Imported":
                     break
                 key("DPAD_UP" if focused else "DPAD_DOWN")
@@ -346,13 +334,14 @@ def import_vcard_and_find_it():
                 raise AssertionError("Exact visible Aaa01 never got D-pad focus")
         key("DPAD_DOWN")
         wait_until("Down advances to exact second imported contact",
-                   lambda ui: focus_name(ui) == "Aaa02 Imported")
+                   lambda ui: focused_contact_row(ui) == "Aaa02 Imported")
         key("DPAD_UP")
         wait_until("Up returns to exact first imported contact",
-                   lambda ui: focus_name(ui) == "Aaa01 Imported")
+                   lambda ui: focused_contact_row(ui) == "Aaa01 Imported")
     except Exception:
         print("Import keypad failure focus and viewport:", [(n.get("resource-id"), n.get("text"), n.get("bounds"))
               for n in steady_snapshot() if n.get("focused") == "true" or n.get("text")], flush=True)
+        print("Privacy-safe list focus diagnostics:", shell("logcat","-d","-s","ContactListTiming:D")[-3000:], flush=True)
         screenshot("import-keypad-failure")
         raise
     shell("am", "force-stop", PACKAGE)
@@ -446,6 +435,19 @@ def import_large_vcard_and_scroll_it():
         raise AssertionError(f"{len(missing)} of {LARGE_COUNT} imported contacts never appeared after {step} steps: "
                              f"{sorted(missing)}; on screen: {last}")
     print(f"PASS: imported {LARGE_COUNT} more contacts and saw every one of them in the Contacts list", flush=True)
+    # Independent far jump after complete list loading and physical traversal.
+    # This is not the import dialog restoration path exercised by core-backup.
+    wait_until("long-list actual focused nonfirst row", lambda ui: bool(
+        focused_contact_row(ui) and focused_contact_row(ui) != "Aaa01 Imported"))
+    key("BACK")
+    wait_until("one Back from long-list far row jumps to exact first", lambda ui:
+               focused_contact_row(ui) == "Aaa01 Imported")
+    key("DPAD_DOWN")
+    wait_until("long-list ordinary adjacent Down", lambda ui:
+               focused_contact_row(ui) == "Aaa02 Imported")
+    key("DPAD_UP")
+    wait_until("long-list ordinary adjacent Up", lambda ui:
+               focused_contact_row(ui) == "Aaa01 Imported")
     # Traversal intentionally takes several minutes and leaves the viewport at
     # Aab300. Establish a fresh cold process + top-of-list snapshot before
     # testing the distinct same-process warm path within its two-minute TTL.
@@ -467,41 +469,77 @@ def import_large_vcard_and_scroll_it():
     assert shell("pidof", PACKAGE) == original_pid, "warm fixture unexpectedly lost its process"
     log = shell("logcat", "-d", "-s", "ContactListTiming:D")
     assert "warm=true" in log and "first_rows_ms=" in log, log[-1500:]
-    # Mutation from a second app/provider while the Contacts activity is absent invalidates
-    # that warm snapshot. The new row must appear, never the old-only cached list.
-    key("HOME")
-    adb("root")
-    adb("wait-for-device")
-    add_contact("Aaa00Fresh", "2025590999")
-    launcher()
-    # The inserted row sorts immediately above the old top anchor. Wait for the
-    # real list, then use Up if the preserved viewport starts at Aaa01.
+    # Mutation from a second app/provider while Contacts is backgrounded
+    # must discard the warm snapshot. Separate exact Android provider proof,
+    # observer/fresh-read proof, and actual focused row visibility.
+    print("PASS: same-PID warm list reopen used the retained snapshot", flush=True)
+    def verify_inserted_number(name, number):
+        hit=rows(content("query","--uri","content://com.android.contacts/phone_lookup/"+number,
+                         "--projection","display_name"))
+        assert hit and ("display_name="+name) in hit[0], (name,hit)
+
+    def await_fresh_preview(what):
+        deadline=time.monotonic()+30
+        observed=""
+        while time.monotonic()<deadline:
+            observed=shell("logcat","-d","-s","ContactListTiming:D")
+            if "provider_invalidated=true" in observed and re.search(r"preview_ms=\d+ ready=true",observed):
+                print(what, ": observer and fresh preview verified", flush=True)
+                return
+            time.sleep(.5)
+        raise AssertionError(f"{what}: observer/fresh preview missing: {observed[-2500:]}")
+
     def fresh_visible(ui):
         return any(n.get("text") == "Aaa00Fresh" for n in resource(ui, "item_contact_name"))
-    nodes=wait_until("retained viewport after provider mutation", lambda ui: fresh_visible(ui) or shows_imported(ui))
-    if not fresh_visible(nodes):
-        key("DPAD_UP")
-    wait_until("provider mutation visible after warm reopen", fresh_visible)
-    log = shell("logcat", "-d", "-s", "ContactListTiming:D")
-    assert "preview_ms=" in log and "first_rows_ms=" in log, log[-2000:]
-    # In the SAME foreground Activity, leave an unchanged contact focused while a
-    # second provider mutation replaces its snapshot. Equal-content rows still
-    # require current object ownership; neither scrolling nor a new Activity
-    # should be needed to activate the old visible holder.
-    walk_to("Aaa00Fresh")
-    add_contact("Aaa00Next", "2025590998")
-    wait_until("second mutation published beside the unchanged focused row", lambda ui: any(
-        "Aaa00Next" in n.get("text", "") for n in resource(ui, "item_contact_name")))
-    def unchanged_row_focused(ui):
-        matches = [box(n) for n in resource(ui, "item_contact_name") if n.get("text") == "Aaa00Fresh"]
-        focus = [box(n) for n in ui if n.get("focused") == "true"]
-        return any(l <= x and t <= y and r >= z and b >= w
-                   for l,t,r,b in focus for x,y,z,w in matches)
-    wait_until("unchanged exact row retains focus after refresh", unchanged_row_focused)
-    shell("input", "keyevent", "--longpress", "KEYCODE_DPAD_CENTER")
-    wait_until("unchanged refreshed row opens its actual action menu", lambda ui: (
-        has_text(ui,"Edit contact") and has_text(ui,"Share")))
-    key("BACK")
+    try:
+        shell("logcat","-c")
+        key("HOME")
+        adb("root")
+        adb("wait-for-device")
+        add_contact("Aaa00Fresh", "2025590999")
+        verify_inserted_number("Aaa00Fresh","2025590999")
+        launcher()
+        assert shell("pidof", PACKAGE)==original_pid,"background mutation test lost its warm process"
+        await_fresh_preview("background provider insert")
+        nodes=wait_until("retained viewport after fresh provider preview",lambda ui:fresh_visible(ui) or shows_imported(ui))
+        # A fresh row may sort immediately above the intentionally retained
+        # Aaa01 viewport. Use the real Back jump, never a forced reload.
+        if not fresh_visible(nodes):
+            key("BACK")
+            wait_until("Back reveals exact newly inserted first row after refresh",
+                       lambda ui: focused_contact_row(ui)=="Aaa00Fresh")
+        else:
+            for _ in range(6):
+                focused=focused_contact_row(steady_snapshot())
+                if focused=="Aaa00Fresh":
+                    break
+                key("DPAD_UP" if focused else "DPAD_DOWN")
+            else:
+                raise AssertionError("Exact newly inserted row visible but never obtained D-pad focus")
+        wait_until("provider mutation visible and focused after warm reopen",
+                   lambda ui:fresh_visible(ui) and focused_contact_row(ui)=="Aaa00Fresh")
+
+        # SAME foreground Activity; leave unchanged exact row focused while
+        # a second committed provider insert replaces its snapshot. No scroll,
+        # restart, or refocusing is allowed before long-OK activation.
+        shell("logcat","-c")
+        add_contact("Aaa00Next","2025590998")
+        verify_inserted_number("Aaa00Next","2025590998")
+        await_fresh_preview("foreground provider insert")
+        wait_until("second mutation published beside the unchanged focused row",lambda ui:any(
+            n.get("text")=="Aaa00Next" for n in resource(ui,"item_contact_name")))
+        wait_until("unchanged exact row retains focus after refresh",
+                   lambda ui:focused_contact_row(ui)=="Aaa00Fresh")
+        shell("input","keyevent","--longpress","KEYCODE_DPAD_CENTER")
+        wait_until("unchanged refreshed row opens its actual action menu",lambda ui:(
+            has_text(ui,"Edit contact") and has_text(ui,"Share")))
+        key("BACK")
+    except Exception:
+        print("Provider mutation failure focus and viewport:",[(n.get("resource-id"),n.get("text"),n.get("bounds"))
+              for n in steady_snapshot() if n.get("focused")=="true" or n.get("text")],flush=True)
+        print("Privacy-safe provider and focus diagnostics:",shell("logcat","-d","-s","ContactListTiming:D")[-4000:],flush=True)
+        screenshot("provider-mutation-failure")
+        raise
     # Return to ordinary shell before subsequent URI-grant fixtures.
     adb("unroot")
     time.sleep(3)
@@ -549,6 +587,20 @@ def number_total():
 
 def box(node):
     return tuple(map(int, re.findall(r"-?\d+", node["bounds"])))
+
+
+def focused_contact_row(ui):
+    # Focus may be on the row container or a child. Match the visible
+    # contact frame, never the whole list or a guessed ordinal.
+    def contains(a, b):
+        l, t, r, btm = box(a)
+        x, y, z, w = box(b)
+        return l <= x and t <= y and r >= z and btm >= w
+    for frame in resource(ui, "item_contact_frame"):
+        if any(n.get("focused") == "true" and contains(frame, n) for n in ui):
+            return next((n.get("text") for n in resource(ui, "item_contact_name")
+                         if contains(frame, n)), None)
+    return None
 
 
 def move_to(what, wanted, limit=40):

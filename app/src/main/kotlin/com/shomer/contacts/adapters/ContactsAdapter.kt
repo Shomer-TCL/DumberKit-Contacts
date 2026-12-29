@@ -69,7 +69,8 @@ class ContactsAdapter(
 ) : MyRecyclerViewAdapter(activity, recyclerView, itemClick), RecyclerViewFastScroller.OnPopupTextUpdate, ItemTouchHelperContract {
 
     private val contactRecycler = recyclerView
-    private var rowGeneration=0L
+    private val preparedRows=PreparedRowsGeneration()
+    internal fun hasPendingPreparedRows()=preparedRows.pending
     private var hydratedActions:Map<Pair<Int,Boolean>,Contact>?=null
     private fun identity(c:Contact)=c.id to c.isPrivate()
 
@@ -226,25 +227,35 @@ class ContactsAdapter(
     /** Main list already compared content signatures on its worker. Do not hash the entire
      * contact model twice on the main thread; calculate row diffs away from it. */
     fun replacePreparedRows(newItems:List<Contact>) {
-        val request=++rowGeneration
+        val request=preparedRows.begin()
         val old=contactItems.toList()
         val next=newItems.toList()
         val anchor=contactRecycler.focusedAdapterPosition().let { old.getOrNull(it)?.let(::identity) }
         val nav=(activity as? MainActivity)?.rowFocusGeneration()
+        val explicitFocusOwned=(activity as? MainActivity)?.hasExplicitListJump(contactRecycler)==true
         fun apply(diff:DiffUtil.DiffResult?) {
-            if(request!=rowGeneration || activity.isDestroyed || activity.isFinishing || contactRecycler.adapter!==this) return
-            finishActMode()
-            contactKeys.clear()
-            contactItems=next.toMutableList()
-            textToHighlight=""
-            if(diff!=null) diff.dispatchUpdatesTo(this) else notifyDataSetChanged()
-            if(anchor!=null && activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav) {
+            if(!preparedRows.isCurrent(request)) return
+            if(activity.isDestroyed || activity.isFinishing || contactRecycler.adapter!==this) {
+                preparedRows.finish(request); return
+            }
+            try {
+                finishActMode()
+                contactKeys.clear()
+                contactItems=next.toMutableList()
+                textToHighlight=""
+                if(diff!=null) diff.dispatchUpdatesTo(this) else notifyDataSetChanged()
+            } finally {
+                preparedRows.finish(request)
+            }
+            if(!explicitFocusOwned && anchor!=null && activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav &&
+                (activity as? MainActivity)?.hasExplicitListJump(contactRecycler)!=true) {
                 val focused=activity.currentFocus
                 if(focused==null || contactRecycler.findContainingItemView(focused)!=null) {
                     val position=contactItems.indexOfFirst { identity(it)==anchor }
                     if(position>=0) contactRecycler.post {
-                        if(request==rowGeneration && contactRecycler.adapter===this &&
+                        if(preparedRows.isCurrent(request) && contactRecycler.adapter===this &&
                             activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav &&
+                            (activity as? MainActivity)?.hasExplicitListJump(contactRecycler)!=true &&
                             (activity.currentFocus?.let { contactRecycler.findContainingItemView(it)!=null } ?: true)) contactRecycler.focusItem(position)
                     }
                 }
@@ -270,7 +281,7 @@ class ContactsAdapter(
     private fun getItemWithKey(key: Int): Contact? = contactItems.firstOrNull { selectionKey(it) == key }?.let { hydratedActions?.get(identity(it)) ?: it }
 
     fun updateItems(newItems: List<Contact>, highlightText: String = "") {
-        rowGeneration++
+        preparedRows.invalidate()
         val ownershipChanged = activity is MainActivity &&
             (newItems.size != contactItems.size || newItems.indices.any { newItems[it] !== contactItems[it] })
         if (ownershipChanged || newItems.hashCode() != contactItems.hashCode()) {
@@ -689,7 +700,7 @@ class ContactsAdapter(
     override fun onChange(position: Int) = contactItems.getOrNull(position)?.getBubbleText() ?: ""
 
     override fun onRowMoved(fromPosition: Int, toPosition: Int) {
-        rowGeneration++
+        preparedRows.invalidate()
         activity.config.isCustomOrderSelected = true
 
         if (fromPosition < toPosition) {

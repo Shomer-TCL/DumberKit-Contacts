@@ -181,8 +181,21 @@ internal class ContactListRepository(private val app: Application) {
     @Volatile private var roomInstalled=false
     private var observerSafe=false
     private var accountSafe=false
+    private var lastProviderDiagnosticAt=-1L
     private val observer=object:ContentObserver(main) {
-        override fun onChange(selfChange:Boolean) { invalidate() }
+        override fun onChange(selfChange:Boolean) {
+            invalidate()
+            // Debug QA distinguishes real provider notification from a viewport
+            // that simply preserved its old scroll anchor. Coalesce a burst
+            // without delaying or suppressing any actual invalidation.
+            if(com.shomer.contacts.BuildConfig.DEBUG) {
+                val now=SystemClock.elapsedRealtime()
+                if(lastProviderDiagnosticAt<0 || now-lastProviderDiagnosticAt>=100L) {
+                    lastProviderDiagnosticAt=now
+                    android.util.Log.d("ContactListTiming","provider_invalidated=true")
+                }
+            }
+        }
     }
     private val accountsListener=OnAccountsUpdateListener { invalidate(hard=true) }
     private val roomObserver=object:InvalidationTracker.Observer("contacts","groups") {

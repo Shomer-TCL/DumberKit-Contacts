@@ -24,6 +24,7 @@ import android.os.LocaleList
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -56,6 +57,7 @@ import com.shomer.contacts.dpad.GridTabNavigation
 import com.shomer.contacts.dpad.wrapIndex
 import com.shomer.contacts.helpers.dpadPopupMenu
 import com.shomer.contacts.adapters.ViewPagerAdapter
+import com.shomer.contacts.adapters.ContactsAdapter
 import com.shomer.contacts.databinding.ActivityMainBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
 import com.shomer.contacts.dialogs.FilterContactSourcesDialog
@@ -75,6 +77,8 @@ import com.shomer.contacts.helpers.ContactListDisplaySettings
 import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.helpers.ContactJumpLetters
+import com.shomer.contacts.helpers.ExplicitRowJumpState
+import com.shomer.contacts.helpers.ExplicitJumpFocusOwner
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.cancelDpadFocusRetry
@@ -147,10 +151,61 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     private var searchKeyboardGeneration = 0L
     private val searchPress = ContactPress()
 
+    private class ExplicitListJump(
+        val list:RecyclerView,
+        val state:ExplicitRowJumpState<RecyclerView.Adapter<*>>,
+        val focusOwner:ExplicitJumpFocusOwner<View>,
+    ) {
+        var lease:JumpFocusLease?=null
+    }
+
+    // Keep the temporary self-focus lease alive through an owned provider-diff
+    // cancellation/retry; restoring a nonfocusable list between retries can
+    // push input focus to a different surface before we can finish the jump.
+    private class JumpFocusLease(private val list:RecyclerView) {
+        private val wasFocusable=list.isFocusable
+        private val wasTouchFocusable=list.isFocusableInTouchMode
+        private val wasDescendants=list.descendantFocusability
+        private val wasPreserving=list.preserveFocusAfterLayout
+        private var released=false
+
+        fun acquireSelf(action:()->Unit) {
+            check(!released)
+            list.preserveFocusAfterLayout=false
+            list.isFocusable=true
+            list.isFocusableInTouchMode=true
+            list.descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            try { action() } finally { list.descendantFocusability=wasDescendants }
+        }
+
+        fun release() {
+            if(released) return
+            released=true
+            list.preserveFocusAfterLayout=wasPreserving
+            list.descendantFocusability=wasDescendants
+            list.isFocusableInTouchMode=wasTouchFocusable
+            list.isFocusable=wasFocusable
+        }
+    }
+
+    private var explicitListJump:ExplicitListJump?=null
+
+    private fun endExplicitJump(jump:ExplicitListJump,reason:String) {
+        if(explicitListJump!==jump) return
+        explicitListJump=null
+        try { binding.root.cancelDpadFocusRetry() } finally { jump.lease?.release() }
+        if(BuildConfig.DEBUG) android.util.Log.d("ContactListTiming","explicit_jump_result=$reason")
+    }
+
     private fun cancelDeferredFocus() {
         focusNavigation++
-        binding.root.cancelDpadFocusRetry()
+        val jump=explicitListJump
+        if(jump!=null) endExplicitJump(jump,"new_input_or_window") else binding.root.cancelDpadFocusRetry()
     }
+
+    internal fun hasExplicitListJump(list:RecyclerView):Boolean =
+        explicitListJump?.let { it.list===list && it.state.canContinue(list.adapter,focusNavigation,
+            getCurrentFragment()?.getListView()===list,android.os.SystemClock.elapsedRealtime()) }==true
     private var contactsChanged=false
     private val lists get()=(application as App).contactLists
     private var currentPreview:ListPreview?=null
@@ -305,6 +360,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     }
 
     override fun onDestroy() {
+        if(explicitListJump!=null) cancelDeferredFocus()
         listHandler.removeCallbacks(refreshWhenDirty)
         lists.unsubscribe(dirtyListener)
         pendingPresentation=null
@@ -331,26 +387,76 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         return false
     }
 
-    private fun focusFirstContact(list: RecyclerView) = focusContactAt(list, 0)
+    private fun focusFirstContact(list: RecyclerView) = focusContactAt(list, 0, first=true)
 
-    /** Focuses the contact at [position], scrolled to the top of the list unless it's fully on screen already. */
-    private fun focusContactAt(list: RecyclerView, position: Int) {
-        if (list !== getCurrentFragment()?.getListView() || position !in 0 until (list.adapter?.itemCount ?: 0)) return
+    /** A deliberate far jump needs a single owner: do not let stable-ID RecyclerView
+     * recovery or a queued passive refresh pull the viewport back to the old row. */
+    private fun focusContactAt(list: RecyclerView, position: Int, first:Boolean=false) {
+        val adapter=list.adapter ?: return
+        if (list !== getCurrentFragment()?.getListView() || position !in 0 until adapter.itemCount) return
+        val itemId=if(adapter.hasStableIds()) adapter.getItemId(position).takeIf { it!=RecyclerView.NO_ID } else null
+        if(!first && itemId==null) return
         cancelDeferredFocus()
-        val holder = list.findViewHolderForAdapterPosition(position)?.itemView
-        val fullyShown = holder != null && holder.top >= 0 && holder.bottom <= list.height
-        if (holder != null && (fullyShown || position == 0)) {
-            holder.requestFocus()
-            return
+        val focused=currentFocus
+        val jump=ExplicitListJump(list,ExplicitRowJumpState<RecyclerView.Adapter<*>>(
+            adapter,focusNavigation,first,itemId,android.os.SystemClock.elapsedRealtime()),
+            ExplicitJumpFocusOwner(focused,list.hasWindowFocus(),focusWithinList(list,focused)))
+        explicitListJump=jump
+        if(BuildConfig.DEBUG) android.util.Log.d("ContactListTiming","explicit_jump_start")
+        driveExplicitJump(jump)
+    }
+
+    private fun focusWithinList(list:RecyclerView,focus:View?):Boolean =
+        focus===list || (focus!=null && list.findContainingItemView(focus)!=null)
+
+    private fun driveExplicitJump(jump:ExplicitListJump) {
+        val list=jump.list
+        if(explicitListJump!==jump) return
+        fun drop(reason:String)=endExplicitJump(jump,reason)
+        fun retry() { listHandler.postDelayed({ driveExplicitJump(jump) },60) }
+        if(!resumedList || isFinishing || isDestroyed || !list.isAttachedToWindow || !hasExplicitListJump(list)) {
+            drop("expired_or_detached"); return
+        }
+        if(!jump.state.acceptWindow(list.hasWindowFocus())) { drop("window_changed"); return }
+        // A hidden underlying list can still report a focused child while a
+        // letter dialog owns the actual window. Do not acquire it until return.
+        if(!list.hasWindowFocus()) { retry(); return }
+        if(!jump.focusOwner.observe(currentFocus,focusWithinList(list,currentFocus))) { drop("focus_left_list"); return }
+        val adapter=list.adapter ?: run { drop("adapter_missing"); return }
+        // Main publishes its model before the background adapter diff is applied.
+        // Wait for the matching rows instead of focusing an obsolete position.
+        fun rowsPending()=(adapter as? ContactsAdapter)?.hasPendingPreparedRows()==true
+        if(!currentListUsable() || rowsPending()) { retry(); return }
+        val position=jump.state.target(adapter.itemCount,adapter::getItemId)
+        if(position<0 || !jump.state.claimAttempt()) { drop("target_or_retry_unavailable"); return }
+
+        val lease=jump.lease ?: JumpFocusLease(list).also { jump.lease=it }
+        var finished=false
+        fun finish() {
+            if(finished) return
+            finished=true
+            if(explicitListJump!==jump) return
+            if(!hasExplicitListJump(list) || !jump.state.acceptWindow(list.hasWindowFocus())) { drop("owner_changed"); return }
+            val focus=currentFocus
+            if(!jump.focusOwner.observe(focus,focusWithinList(list,focus))) { drop("focus_left_list"); return }
+            val exact=jump.state.target(adapter.itemCount,adapter::getItemId)
+            if(!rowsPending() && currentListUsable() && exact>=0 && list.focusedAdapterPosition()==exact) {
+                drop("focused"); return
+            }
+            // A refresh can cancel the underlying adapter retry. Keep the
+            // original lease, not a new lease based on the temporary flags.
+            retry()
         }
 
-        val wasFocusable = list.isFocusable
-        list.isFocusable = true
-        moveFocusOutOfList { list.requestFocus() }
-        if (!list.focusItem(position, waitForLayout = true, scroll = {
-                (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it, 0) ?: scrollToPosition(it)
-            }, onFinished = { list.isFocusable = wasFocusable })) {
-            list.isFocusable = wasFocusable
+        try {
+            lease.acquireSelf { moveFocusOutOfList { list.requestFocusFromTouch() } }
+            if(explicitListJump!==jump) return
+            if(list.findFocus()!==list) { finish(); return }
+            if(!list.focusItem(position,waitForLayout=true,scroll={
+                    (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(it,0) ?: scrollToPosition(it)
+                },onFinished=::finish)) finish()
+        } catch(_:RuntimeException) {
+            drop("focus_request_failed")
         }
     }
 
@@ -444,6 +550,17 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
                 binding.viewPager.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 binding.viewPager.isFocusable = pagerFocusableBeforeHold == true
                 pagerFocusableBeforeHold = null
+            }
+            val jump=explicitListJump
+            if(jump!=null && hasExplicitListJump(list)) {
+                lastListPosition=item?.let(list::getChildAdapterPosition) ?: -1
+                val inside=focusWithinList(list,newFocus)
+                // Self-focus acquisition may transiently move focus as part
+                // of its own deliberate request. Actual external focus
+                // changes before/after acquisition belong to the new owner.
+                if(list.hasWindowFocus() && (inside || !allowLeavingList) && !jump.focusOwner.observe(newFocus,inside))
+                    endExplicitJump(jump,"focus_left_list")
+                return@addOnGlobalFocusChangeListener
             }
             when {
                 item != null -> lastListPosition = list.getChildAdapterPosition(item)
@@ -715,8 +832,16 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
             lettersKeyPress.cancel()
             searchPress.disarm()
             searchKeyboardGeneration++
-            focusNavigation++
+            // A letter-dialog callback may be issued before its window has
+            // regained focus; invalidate only an actually acquired jump.
+            val jump=explicitListJump
+            if(jump==null) focusNavigation++ else if(!jump.state.acceptWindow(false)) cancelDeferredFocus()
         }
+    }
+
+    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+        if(event.actionMasked==MotionEvent.ACTION_DOWN && explicitListJump!=null) cancelDeferredFocus()
+        return super.dispatchTouchEvent(event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1217,6 +1342,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         val anchor=pausedAnchor ?: focusedListAnchor()
         val restoreFocus=pausedAnchor!=null
         val focusRequest=focusNavigation
+        val explicitFocusOwned=getCurrentFragment()?.getListView()?.let(::hasExplicitListJump)==true
         pausedAnchor=null
         val full=requestFull || isSearchOpen
         val startGeneration=lists.generation()
@@ -1253,7 +1379,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
                 requestFull=false
                 providerWarning?.dismiss(); providerWarning=null
                 currentPreview=snapshot
-                val publish={ showPrepared(snapshot,anchor,restoreFocus,focusRequest) }
+                val publish={ showPrepared(snapshot,anchor,restoreFocus,focusRequest,explicitFocusOwned) }
                 if(firstListLayout) publish() else pendingPresentation=publish
             } else if(snapshot==null) requestFull=false
             if(result.refreshMask!=0) requestContactRefresh(result.refreshMask,result.nextTimeoutReplay)
@@ -1271,7 +1397,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         } else lists.read(policy,full,::done)
     }
 
-    private fun showPrepared(snapshot:ListPreview,anchor:ListAnchor?,restoreFocus:Boolean,focusRequest:Long) {
+    private fun showPrepared(snapshot:ListPreview,anchor:ListAnchor?,restoreFocus:Boolean,focusRequest:Long,
+                             explicitFocusOwned:Boolean) {
         if(isDestroyed || isFinishing || currentPreview!==snapshot || !currentListUsable()) return
         Contact.sorting=snapshot.policy.sorting
         Contact.startWithSurname=snapshot.policy.surnameFirst
@@ -1286,6 +1413,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
             if(isSearchOpen) getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
             binding.root.post {
                 if(currentPreview!==snapshot || focusRequest!=focusNavigation || !hasWindowFocus()) return@post
+                if(explicitFocusOwned || getCurrentFragment()?.getListView()?.let(::hasExplicitListJump)==true) return@post
                 val focused=currentFocus
                 if(isSearchOpen && focused===binding.mainSearchInput) return@post
                 if(focusGroupAfterRefresh!=null) return@post
