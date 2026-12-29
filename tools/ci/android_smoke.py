@@ -550,41 +550,77 @@ def import_large_vcard_and_scroll_it():
     verify_denied_read_contacts("Aaa00Fresh","Aaa00Next")
 
 
-def runtime_permission_granted(permission):
-    # Android 11 lacks pm set/clear-permission-flags. Query the actual user
-    # runtime permission state, rather than inventing a permission flag.
+CONTACT_GROUP_PERMISSIONS=(
+    "android.permission.READ_CONTACTS",
+    "android.permission.WRITE_CONTACTS",
+    "android.permission.GET_ACCOUNTS",
+)
+
+
+def runtime_permissions_granted(permissions):
+    # Actual Android 11 per-user runtime grants from the package manager.
     report=shell("dumpsys","package",PACKAGE)
-    matches=re.findall(r"^\s*"+re.escape(permission)+r":\s+granted=(true|false)\b",report,re.M)
-    assert len(matches)==1, ("Permission grant state missing/ambiguous",permission,matches)
-    return matches[0]=="true"
+    result={}
+    for permission in permissions:
+        matches=re.findall(r"^\s*"+re.escape(permission)+r":\s+granted=(true|false)\b",report,re.M)
+        assert len(matches)==1,("Permission grant state missing/ambiguous",permission,matches)
+        result[permission]=matches[0]=="true"
+    return result
 
 
 def read_contacts_granted():
-    return runtime_permission_granted("android.permission.READ_CONTACTS")
+    return runtime_permissions_granted(CONTACT_GROUP_PERMISSIONS[:1])[CONTACT_GROUP_PERMISSIONS[0]]
+
+
+def contact_grant_evidence(stage):
+    grants=runtime_permissions_granted(CONTACT_GROUP_PERMISSIONS)
+    print("Android CONTACTS grant evidence",stage,":"," ".join(
+        p.rsplit(".",1)[-1]+"="+str(grants[p]).lower() for p in CONTACT_GROUP_PERMISSIONS),flush=True)
+    return grants
+
+
+def denied_read_evidence(stage):
+    grants=contact_grant_evidence(stage)
+    if grants[CONTACT_GROUP_PERMISSIONS[0]]:
+        raise AssertionError("ANDROID READ_CONTACTS REGRANTED: genuine denial setup not achieved at "+stage)
+    return grants
+
+
+def denied_ui_observation(stage):
+    # Verify READ on both sides of the actual observed UI. A controller
+    # implicit grant must be classified separately from a real privacy leak.
+    before=denied_read_evidence("before "+stage)
+    observed=raw_snapshot()
+    after=denied_read_evidence("after "+stage)
+    app_nodes=[n for n in observed if n.get("package")==PACKAGE]
+    old_rows=resource(app_nodes,"item_contact_name")
+    if old_rows:
+        raise AssertionError(("PRIVACY REGRESSION: READ_CONTACTS false before and after UI, but rows visible",
+                              [(n.get("text"),n.get("bounds")) for n in old_rows]))
+    assert not any(before.values()) and not any(after.values()),(
+        "Android CONTACTS group was not fully denied during UI observation",before,after)
+    return observed,app_nodes
 
 
 def verify_denied_read_contacts(expected_name,*other_names):
-    # Caller has already seen a real granted system-contact list in this
-    # process (including a verified same-PID warm reopen). Revoke Android's
-    # permission for real, verify the prior process terminates, then handle
-    # the actual framework denial dialog on the next visit if it is shown.
-    read_permission="android.permission.READ_CONTACTS"
-    write_permission="android.permission.WRITE_CONTACTS"
-    assert read_contacts_granted(),"READ_CONTACTS was not granted in warm fixture"
-    had_write=runtime_permission_granted(write_permission)
+    # Android 11 PermissionController maps READ, WRITE and GET_ACCOUNTS to
+    # the same CONTACTS group; its grant request auto-grants a requested
+    # permission if a sibling is granted. Deny all three as a real user
+    # denying the Contacts group would, then check actual grant state on
+    # either side of the UI observation. Never infer denial from pm exit alone.
+    initial=contact_grant_evidence("initial granted warm list")
+    assert initial[CONTACT_GROUP_PERMISSIONS[0]],"READ_CONTACTS was not granted in warm fixture"
     old_pid=shell("pidof",PACKAGE)
     assert old_pid,"No warmed Contacts process"
     expected_names=(expected_name,)+other_names
     wait_until("granted warm list before revoke",lambda ui:all(has_text(ui,name) for name in expected_names))
     try:
-        shell("pm","revoke","--user","0",PACKAGE,read_permission)
-        print("PASS: real Android READ_CONTACTS revoke command",flush=True)
-        # Simulate denial of the actual Contacts permission group. Do not
-        # leave a sibling WRITE grant that Android may use to auto-grant READ.
-        if had_write:
-            shell("pm","revoke","--user","0",PACKAGE,write_permission)
-        assert not runtime_permission_granted(write_permission)
-        assert not read_contacts_granted(),"READ_CONTACTS remained granted after revoke"
+        for permission in CONTACT_GROUP_PERMISSIONS:
+            if initial[permission]:
+                shell("pm","revoke","--user","0",PACKAGE,permission)
+                print("PASS: real Android revoke",permission.rsplit(".",1)[-1],flush=True)
+        before_launch=denied_read_evidence("all three immediately before launch")
+        assert not any(before_launch.values()),("CONTACTS group not fully revoked",before_launch)
         for _ in range(20):
             if shell("pidof",PACKAGE,"||","true")!=old_pid:
                 break
@@ -592,19 +628,22 @@ def verify_denied_read_contacts(expected_name,*other_names):
         else:
             raise AssertionError("Android did not end the old granted process on permission revoke")
         launcher()
+        post_launch=denied_read_evidence("immediately after actual app launch")
+        # If a sibling was unexpectedly granted but READ is still false,
+        # inspect the real UI under the checked READ state so a leak is not
+        # mistaken for a setup error.
+        print("App launch CONTACTS group fully denied:",not any(post_launch.values()),flush=True)
         deadline=time.monotonic()+40
         denied_prompt=False
         observed=[]
+        observation=0
         while time.monotonic()<deadline:
+            observation+=1
             try:
-                observed=raw_snapshot()
+                observed,app_nodes=denied_ui_observation("observation "+str(observation))
             except (ET.ParseError,subprocess.SubprocessError):
                 time.sleep(.4)
                 continue
-            app_nodes=[n for n in observed if n.get("package")==PACKAGE]
-            # No app list row is permitted at any observed time while the
-            # actual Android grant is absent, even underneath a prompt.
-            assert not resource(app_nodes,"item_contact_name"), ("stale denied contact rows",app_nodes)
             if has_text(app_nodes,"No contacts found"):
                 break
             controller=[n for n in observed if n.get("package","").endswith(".permissioncontroller")]
@@ -613,32 +652,37 @@ def verify_denied_read_contacts(expected_name,*other_names):
                 deny=[n for n in controller if n.get("resource-id","").endswith((":id/permission_deny_button",":id/permission_deny_and_dont_ask_again_button"))
                       and n.get("enabled")=="true" and n.get("clickable")=="true"]
                 if deny:
-                    assert "access your contacts" in message, ("unexpected permission prompt",message)
+                    assert "access your contacts" in message,("unexpected permission prompt",message)
                     assert not denied_prompt,"Android unexpectedly requested permission again"
                     assert len(deny)==1,deny
                     l,t,r,b=box(deny[0])
                     assert r>l and b>t,deny[0]
-                    # This is the Android permission controller, not our
-                    # keypad-only app. Tap its actual, verified deny control.
+                    # Actual system permission controller, not a fabricated
+                    # app-side flag. Deny exactly this verified Contacts prompt.
                     shell("input","tap",str((l+r)//2),str((t+b)//2))
                     denied_prompt=True
                     print("PASS: declined actual Android Contacts permission dialog",flush=True)
             time.sleep(.4)
         else:
             raise AssertionError(f"Denied Contacts did not reach an actual empty resting list: {observed}")
-        assert not read_contacts_granted(),"READ_CONTACTS was unexpectedly granted"
-        nodes=wait_until("denied Android contacts: an actual empty resting list",lambda ui:has_text(ui,"No contacts found"))
-        assert not resource(nodes,"item_contact_name"),nodes
+        _,nodes=denied_ui_observation("final denied resting list")
+        assert has_text(nodes,"No contacts found"),nodes
         print("PASS: denied READ_CONTACTS never resurrects prior system phonebook rows",flush=True)
+        # Let a subsequent real visit reflect the restored grant; do not force
+        # a process restart or clear any cache/app data.
+        key("HOME")
     finally:
-        shell("pm","grant","--user","0",PACKAGE,read_permission)
-        if had_write:
-            shell("pm","grant","--user","0",PACKAGE,write_permission)
-    assert read_contacts_granted(),"READ_CONTACTS grant restoration failed"
-    assert runtime_permission_granted(write_permission)==had_write,"WRITE_CONTACTS original grant not restored"
+        # Restore the exact original states even after a failed observation.
+        current=contact_grant_evidence("before exact grant restoration")
+        for permission in CONTACT_GROUP_PERMISSIONS:
+            if initial[permission]!=current[permission]:
+                shell("pm","grant" if initial[permission] else "revoke","--user","0",PACKAGE,permission)
+        assert contact_grant_evidence("restored original grant states")==initial,(
+            "CONTACTS group original grant restoration failed",initial)
     launcher()
     wait_until("original granted provider rows still available after regrant",
                lambda ui:all(has_text(ui,name) for name in expected_names))
+    assert contact_grant_evidence("after original rows restored")==initial
     print("PASS: original provider rows restored after genuine Android regrant",flush=True)
 
 
