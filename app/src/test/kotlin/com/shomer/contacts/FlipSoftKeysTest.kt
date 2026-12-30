@@ -459,11 +459,12 @@ class FlipSoftKeysTest {
         val addAt = SystemClock.uptimeMillis()
         key(activity, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, addAt)
         key(activity, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, addAt)
-        val update = shadowOf(activity).nextStartedActivityForResult.intent
-        assertEquals(EditContactActivity::class.java.name, update.component?.className)
-        assertEquals(com.shomer.contacts.helpers.ADD_NEW_CONTACT_NUMBER, update.action)
-        assertEquals("2025550199", update.getStringExtra(org.fossify.commons.helpers.KEY_PHONE))
-        // Robolectric records the external start; simulate focus restoring to the existing row after Back.
+        // The fixture deliberately injects a display-only row, not a provider contact or
+        // repository-owned snapshot. The new exact-row gate must refuse it. The native
+        // add_number_picker_navigation journey uses a real provider row and asserts the
+        // positive existing-contact editor target and number prefill.
+        org.junit.Assert.assertNull(shadowOf(activity).nextStartedActivityForResult)
+        // Recheck reverse keypad navigation after the rejected synthetic selection.
         focus(existing)
         press(KeyEvent.KEYCODE_DPAD_UP)
         assertTrue(create.isFocused)
