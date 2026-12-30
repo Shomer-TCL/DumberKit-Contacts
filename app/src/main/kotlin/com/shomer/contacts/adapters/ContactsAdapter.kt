@@ -658,7 +658,7 @@ class ContactsAdapter(
                         owner.loadPrivateListThumbnail(contact) { bitmap ->
                             if(token===view.getTag(R.id.dpad_contact_binding) && view.isAttachedToWindow &&
                                 owner.currentListUsable() && showContactThumbnails) {
-                                Glide.with(owner).load(bitmap).apply(RequestOptions.circleCropTransform())
+                                Glide.with(activity).load(bitmap).apply(RequestOptions.circleCropTransform())
                                     .diskCacheStrategy(DiskCacheStrategy.NONE).skipMemoryCache(true).into(image)
                             } else bitmap.recycle()
                         }
