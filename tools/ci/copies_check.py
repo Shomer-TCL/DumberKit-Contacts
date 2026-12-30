@@ -450,11 +450,24 @@ def add_number_picker_navigation():
 def pick_interrupted():
     sh("logcat -c")
     enter("pick")
+    # This test follows two successful picks, one with held OK. Logcat can
+    # contain a late record from the preceding (force-stopped) caller.
+    # Identify the newly launched caller process and prove its picker is open
+    # before interruption; never discard a result from this caller.
+    assert top().endswith("/com.shomer.contacts.activities.InsertOrEditContactActivity"), top()
+    pid=sh("pidof test.caller").strip()
+    assert re.fullmatch(r"[1-9]\d*",pid), f"Expected one fresh caller process, got {pid!r}"
+    def current_results():
+        return re.findall(r"RESULT (\S+) (\S+)",sh(f"logcat -d --pid={pid} -s Caller:I"))
+    assert current_results()==[], ("Fresh picker returned before interruption",pid,current_results())
     enter("icon")
     only("MainActivity")
     sh("am start -W -f 0x10000000 -n test.caller/.Caller")
-    got = told_the_caller()
-    assert [r for r, _ in got] == ["0"], got
+    time.sleep(1.5)
+    assert sh("pidof test.caller").strip()==pid, "Caller process changed before its result was observed"
+    got=current_results()
+    assert got==[("0","null")], (pid,got,"All caller logs",told_the_caller())
+    print(f"PASS: interrupted picker returned exactly one cancellation and no URI to fresh caller PID {pid}",flush=True)
 
 
 failed = {word: n for word, n in told.items() if word != "ok"}
