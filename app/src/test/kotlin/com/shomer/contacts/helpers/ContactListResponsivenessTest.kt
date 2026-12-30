@@ -63,6 +63,27 @@ class ContactListResponsivenessTest {
         assertNull(cache.get(8,p,500_000,active=false))
     }
 
+    @Test fun pickerProjectionFiltersPrivateAndMissingFieldsWithoutCopyingRowsOrSearchKeys() {
+        val public=row(5,"Public").apply { starred=1 }
+        val privateRow=row(5,"Private",source=SMT_PRIVATE).apply { starred=1 }
+        val noPhone=row(6,"No phone").apply { phoneNumbers.clear() }
+        val rows=arrayListOf(public,privateRow,noPhone)
+        val snapshot=ListPreview(7,policy(),true,rows,emptyList(),emptyMap(),
+            rows.associateBy { it.listIdentity() },emptyList(),listOf(1,2,3),
+            listOf(privateRow,public),listOf(2,1),"")
+        val subset=snapshot.subset { c ->
+            ContactPickerPolicy.canShow(true,c.isPrivate(),android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+                c.phoneNumbers.isNotEmpty(),c.emails.isNotEmpty())
+        }
+        assertEquals(listOf(public),subset.rows)
+        assertSame(public,subset.rows.single())
+        assertEquals(listOf(1),subset.contactsSignature)
+        assertEquals(listOf(public),subset.favorites)
+        assertFalse(subset.rowsByIdentity.containsKey(privateRow.listIdentity()))
+        assertSame(snapshot.searchIndex,subset.searchIndex)
+        assertTrue(subset.searchIndex.find(subset.rows,"Private")!!.isEmpty())
+    }
+
     @Test fun exactSourceIdentityDoesNotTreatSameAccountNameAsSameAccount() {
         val sources=setOf(":","Account:org.example.first","Phone:Local Phone Account")
         assertTrue(FastListReader.exactSourceAllowed(EditorAccount(null,null),sources,emptySet()))

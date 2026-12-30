@@ -16,6 +16,7 @@ import com.shomer.contacts.databinding.FragmentLettersLayoutBinding
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.viewContact
 import com.shomer.contacts.helpers.LOCATION_CONTACTS_TAB
+import com.shomer.contacts.helpers.LOCATION_INSERT_OR_EDIT
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
 class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPagerFragment<MyViewPagerFragment.LetterLayout>(context, attributeSet) {
@@ -49,7 +50,7 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
 
         if (currAdapter == null || forceListRedraw) {
             forceListRedraw = false
-            val location = LOCATION_CONTACTS_TAB
+            val location = if(activity is InsertOrEditContactActivity) LOCATION_INSERT_OR_EDIT else LOCATION_CONTACTS_TAB
 
             ContactsAdapter(
                 activity = activity as SimpleActivity,
@@ -62,12 +63,12 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 itemClick = {
                     (activity as RefreshContactsListener).contactClicked(it as Contact)
                 },
-                profileIconClick = {
-                    val contact=it as Contact
+                profileIconClick = if(activity is InsertOrEditContactActivity) null else ({ item: Any ->
+                    val contact=item as Contact
                     val owner=activity
                     if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.openVerifiedView(rows.single()) }
                     else owner?.viewContact(contact)
-                }
+                })
             ).apply {
                 innerBinding.fragmentList.adapter = this
             }

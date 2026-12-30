@@ -4,6 +4,7 @@
 - Unified compact Shomer light/dark/system cards, labels, title bars, picker rows and soft keys.
 - Prewarm a complete snapshot-bound search index after the first list; reuse normalized fields and T9 keys across queries and Favorites.
 - Eliminate duplicate provider reads when opening an already-verified contact, redundant detail rebuilds, full-size row-photo loads and bitmap initials.
+- Reuse the bulk projection for Groups, Android pick/add-number screens and editor name suggestions; keep picker rows selection-only and verify exact revisions for returned provider URIs.
 - Preserve the existing provider identity, permission, contact write, backup and private-store protections.
 
 ## [1.0.2] - 2026-12-03

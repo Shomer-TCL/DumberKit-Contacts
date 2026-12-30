@@ -100,7 +100,7 @@ class ContactsAdapter(
 
     init {
         setupDragListener(true)
-        if(activity is MainActivity) setHasStableIds(true)
+        if(activity is ContactProjectionOwner) setHasStableIds(true)
 
         if (enableDrag) {
             touchHelper = ItemTouchHelper(ItemMoveCallback(this, viewType == VIEW_TYPE_GRID))
@@ -138,7 +138,7 @@ class ContactsAdapter(
 
     override fun actionItemPressed(id: Int) {
         if(selectedKeys.isEmpty()) return
-        val owner=activity as? MainActivity
+        val owner=activity as? ContactProjectionOwner
         if(owner!=null && id!=R.id.cab_select_all) {
             val selected=getSelectedItems()
             val keys=selectedKeys.toSet()
@@ -222,7 +222,7 @@ class ContactsAdapter(
     }
 
     override fun getItemCount() = contactItems.size
-    override fun getItemId(position:Int):Long = if(activity is MainActivity)
+    override fun getItemId(position:Int):Long = if(activity is ContactProjectionOwner)
         contactItems.getOrNull(position)?.let { (it.id.toLong() shl 1) + (if(it.isPrivate()) 1L else 0L) } ?: RecyclerView.NO_ID
         else super.getItemId(position)
 
@@ -233,7 +233,7 @@ class ContactsAdapter(
         val old=contactItems.toList()
         val next=newItems.toList()
         val anchor=contactRecycler.focusedAdapterPosition().let { old.getOrNull(it)?.let(::identity) }
-        val nav=(activity as? MainActivity)?.rowFocusGeneration()
+        val nav=(activity as? ContactProjectionOwner)?.rowFocusGeneration()
         val explicitFocusOwned=(activity as? MainActivity)?.hasExplicitListJump(contactRecycler)==true
         fun apply(diff:DiffUtil.DiffResult?) {
             if(!preparedRows.isCurrent(request)) return
@@ -249,14 +249,14 @@ class ContactsAdapter(
             } finally {
                 preparedRows.finish(request)
             }
-            if(!explicitFocusOwned && anchor!=null && activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav &&
+            if(!explicitFocusOwned && anchor!=null && activity.hasWindowFocus() && (activity as? ContactProjectionOwner)?.rowFocusGeneration()==nav &&
                 (activity as? MainActivity)?.hasExplicitListJump(contactRecycler)!=true) {
                 val focused=activity.currentFocus
                 if(focused==null || contactRecycler.findContainingItemView(focused)!=null) {
                     val position=contactItems.indexOfFirst { identity(it)==anchor }
                     if(position>=0) contactRecycler.post {
                         if(preparedRows.isCurrent(request) && contactRecycler.adapter===this &&
-                            activity.hasWindowFocus() && (activity as? MainActivity)?.rowFocusGeneration()==nav &&
+                            activity.hasWindowFocus() && (activity as? ContactProjectionOwner)?.rowFocusGeneration()==nav &&
                             (activity as? MainActivity)?.hasExplicitListJump(contactRecycler)!=true &&
                             (activity.currentFocus?.let { contactRecycler.findContainingItemView(it)!=null } ?: true)) contactRecycler.focusItem(position)
                     }
@@ -284,9 +284,9 @@ class ContactsAdapter(
 
     fun updateItems(newItems: List<Contact>, highlightText: String = "") {
         preparedRows.invalidate()
-        val ownershipChanged = activity is MainActivity &&
+        val ownershipChanged = activity is ContactProjectionOwner &&
             (newItems.size != contactItems.size || newItems.indices.any { newItems[it] !== contactItems[it] })
-        if (ownershipChanged || activity !is MainActivity && newItems.hashCode() != contactItems.hashCode()) {
+        if (ownershipChanged || activity !is ContactProjectionOwner && newItems.hashCode() != contactItems.hashCode()) {
             finishActMode()
             contactKeys.clear()
             contactItems = newItems.toMutableList()
@@ -302,7 +302,7 @@ class ContactsAdapter(
         val openedBinding=anchor.getTag(R.id.dpad_contact_binding) ?: return
         fun owns()=!activity.isFinishing && !activity.isDestroyed && anchor.isAttachedToWindow &&
             anchor.getTag(R.id.dpad_contact_binding)===openedBinding && contactItems.any { it===visual }
-        val owner=activity as? MainActivity
+        val owner=activity as? ContactProjectionOwner
         if(owner!=null) owner.withCurrentContacts(listOf(visual),::owns) { fresh ->
             showResolvedActions(anchor,visual,fresh.single(),::owns)
         } else showResolvedActions(anchor,visual,visual,::owns)
@@ -310,7 +310,7 @@ class ContactsAdapter(
 
     private fun showResolvedActions(anchor:View,visual:Contact,contact:Contact,owns:()->Boolean) {
         val isStarred=contact.starred==1
-        fun stillOwnsRow() = owns() && ((activity as? MainActivity)?.currentListUsable()!=false)
+        fun stillOwnsRow() = owns() && ((activity as? ContactProjectionOwner)?.currentListUsable()!=false)
 
         activity.dpadPopupMenu(anchor).apply {
             menu.apply {
@@ -461,7 +461,7 @@ class ContactsAdapter(
                 contactRecycler.adapter !== this || selectedKeys.toSet() != keys) return false
             return contactItems.filter { selectedKeys.contains(selectionKey(it)) }.let { current ->
                 current.size == selected.size && current.all { recordsByKey[selectionKey(it)] === it }
-            } && ((activity as? MainActivity)?.currentListUsable()!=false)
+            } && ((activity as? ContactProjectionOwner)?.currentListUsable()!=false)
         }
 
         var didOpen = false
@@ -503,7 +503,7 @@ class ContactsAdapter(
         val contact = getSelectedItems().singleOrNull() ?: return
         val displayed=contactItems.firstOrNull { identity(it)==identity(contact) }
         createShortcut(contact) { displayed!=null && contactItems.filter { selectedKeys.contains(selectionKey(it)) }.singleOrNull()===displayed &&
-            ((activity as? MainActivity)?.currentListUsable()!=false) }
+            ((activity as? ContactProjectionOwner)?.currentListUsable()!=false) }
     }
 
     @SuppressLint("NewApi")
@@ -652,7 +652,7 @@ class ContactsAdapter(
                     val image=findViewById<ImageView>(org.fossify.commons.R.id.item_contact_image)
                     Glide.with(activity).clear(image)
                     image.setImageDrawable(placeholderImage)
-                    val owner=activity as? MainActivity
+                    val owner=activity as? ContactProjectionOwner
                     if(contact.isPrivate() && owner!=null) {
                         val token=view.getTag(R.id.dpad_contact_binding)
                         owner.loadPrivateListThumbnail(contact) { bitmap ->

@@ -1,26 +1,28 @@
 package com.shomer.contacts.adapters
 
-import android.graphics.drawable.BitmapDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Filter
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
-import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.bumptech.glide.request.RequestOptions
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.normalizeString
-import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.databinding.ItemAutocompleteNameNumberBinding
+import com.shomer.contacts.helpers.NameSuggestionIndex
+import com.shomer.contacts.theme.ShomerInitial
+import com.shomer.contacts.theme.applyShomerCard
+import com.shomer.contacts.theme.shomerLook
 
 class AutoCompleteTextViewAdapter(
     val activity: SimpleActivity,
     val contacts: ArrayList<Contact>,
+    private val suggestions: NameSuggestionIndex,
     private val currentEpoch: (String) -> Long?
 ) : ArrayAdapter<Contact>(activity, 0, contacts) {
     var resultList = ArrayList<Contact>()
@@ -28,16 +30,16 @@ class AutoCompleteTextViewAdapter(
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
         val contact = resultList[position]
         var listItem = convertView
-        val nameToUse = contact.getNameToDisplay()
+        val nameToUse=suggestions.label(contact)
         if (listItem == null || listItem.tag != nameToUse.isNotEmpty()) {
             listItem = ItemAutocompleteNameNumberBinding.inflate(activity.layoutInflater, parent, false).root
         }
 
-        val placeholder = BitmapDrawable(activity.resources, SimpleContactsHelper(context).getContactLetterIcon(nameToUse))
+        val placeholder=ShomerInitial(activity,nameToUse)
         ItemAutocompleteNameNumberBinding.bind(listItem).apply {
-            root.setBackgroundColor(context.getProperBackgroundColor())
+            root.applyShomerCard()
             itemAutocompleteName.setTextColor(context.getProperTextColor())
-            itemAutocompleteNumber.setTextColor(context.getProperTextColor())
+            itemAutocompleteNumber.setTextColor(context.shomerLook().dim)
 
             root.tag = nameToUse.isNotEmpty()
             itemAutocompleteName.text = nameToUse
@@ -52,13 +54,13 @@ class AutoCompleteTextViewAdapter(
             }
 
             val options = RequestOptions()
-                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                .diskCacheStrategy(if(contact.isPrivate()) DiskCacheStrategy.NONE else DiskCacheStrategy.RESOURCE)
+                .skipMemoryCache(contact.isPrivate())
                 .error(placeholder)
                 .centerCrop()
 
             Glide.with(context)
-                .load(contact.photoUri)
-                .transition(DrawableTransitionOptions.withCrossFade())
+                .load(contact.thumbnailUri.ifEmpty { contact.photoUri })
                 .placeholder(placeholder)
                 .apply(options)
                 .apply(RequestOptions.circleCropTransform())
@@ -72,19 +74,7 @@ class AutoCompleteTextViewAdapter(
     private val fieldFilter = object : Filter() {
         override fun performFiltering(constraint: CharSequence?): FilterResults {
             val query = constraint?.toString().orEmpty()
-            val matches = if (query.isBlank()) emptyList() else {
-                val normalized = query.normalizeString()
-                val prefix = ArrayList<Contact>(35)
-                val contains = ArrayList<Contact>(35)
-                for (contact in contacts) {
-                    val label = contact.getNameToDisplay().normalizeString()
-                    if (label.startsWith(normalized, true)) {
-                        prefix.add(contact)
-                        if (prefix.size == 35) break
-                    } else if (contains.size < 35 && label.contains(normalized, true)) contains.add(contact)
-                }
-                prefix + contains.take(35 - prefix.size)
-            }
+            val matches=suggestions.find(query)
             return FilterResults().apply {
                 values = matches
                 count = matches.size
@@ -104,7 +94,7 @@ class AutoCompleteTextViewAdapter(
             if (resultList.isEmpty()) notifyDataSetInvalidated() else notifyDataSetChanged()
         }
 
-        override fun convertResultToString(resultValue: Any?) = (resultValue as? Contact)?.name
+        override fun convertResultToString(resultValue: Any?) = (resultValue as? Contact)?.let(suggestions::label)
     }
 
     override fun getFilter(): Filter = fieldFilter

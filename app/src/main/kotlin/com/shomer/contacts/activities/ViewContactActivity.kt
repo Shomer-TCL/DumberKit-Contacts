@@ -220,7 +220,7 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
         contactSources = arrayListOf()
         binding.contactSourcesHolder.removeAllViews()
         binding.contactSourcesHolder.beGone()
-        binding.contactSourcesImage.beGone()
+        binding.contactSourceImage.beGone()
         gotContact()
     }
 

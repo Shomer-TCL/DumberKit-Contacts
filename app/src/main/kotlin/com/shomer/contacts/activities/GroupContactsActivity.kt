@@ -1,7 +1,20 @@
 package com.shomer.contacts.activities
 
 import com.shomer.contacts.helpers.MessageKeyTarget
-import com.shomer.contacts.helpers.getVisibleContacts
+import com.shomer.contacts.App
+import com.shomer.contacts.helpers.ContactProjectionOwner
+import com.shomer.contacts.helpers.ProjectionActionGate
+import com.shomer.contacts.helpers.ListPolicy
+import com.shomer.contacts.helpers.ListPreview
+import com.shomer.contacts.helpers.FastListReader
+import com.shomer.contacts.helpers.RefreshQueue
+import com.shomer.contacts.helpers.ProviderLoadDeadline
+import com.shomer.contacts.helpers.ALL_TABS_MASK
+import com.shomer.contacts.helpers.listIdentity
+import com.shomer.contacts.extensions.config
+import org.fossify.commons.helpers.CONTACT_ID
+import org.fossify.commons.helpers.IS_PRIVATE
+import org.fossify.commons.helpers.ON_CLICK_VIEW_CONTACT
 import android.app.Activity
 import android.content.Intent
 import android.media.RingtoneManager
@@ -28,7 +41,7 @@ import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.dpad.isFreshContactPress
 import com.shomer.contacts.dpad.stepRow
 import com.shomer.contacts.helpers.GROUP
-import com.shomer.contacts.helpers.ContactsListState
+import com.shomer.contacts.helpers.ContactsChanges
 import com.shomer.contacts.helpers.ContactChangeBatch
 import com.shomer.contacts.helpers.GroupRosterProof
 import com.shomer.contacts.helpers.groupProof
@@ -42,11 +55,37 @@ import com.shomer.contacts.helpers.focusedAdapterPosition
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import com.shomer.contacts.interfaces.RemoveFromGroupListener
 
-class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, RefreshContactsListener, MessageKeyTarget {
+class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, RefreshContactsListener, MessageKeyTarget, ContactProjectionOwner {
     private var allContacts = ArrayList<Contact>()
     private var groupContacts = ArrayList<Contact>()
     private var wasInit = false
-    private val refreshState = ContactsListState()
+    private val refreshQueue = RefreshQueue()
+    private val rosterLoad = ProviderLoadDeadline()
+    private val lists get()=(application as App).contactLists
+    private var currentPreview:ListPreview?=null
+    private var resumed=false
+    private val refreshHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshDirty=Runnable { if(resumed) refreshContacts() }
+    private val dirtyCallback:(Boolean)->Unit={ hard ->
+        if(hard) {
+            currentPreview=null
+            allContacts=arrayListOf()
+            groupContacts=arrayListOf()
+            updateContacts(arrayListOf())
+        }
+        refreshHandler.removeCallbacks(refreshDirty)
+        if(resumed) refreshHandler.postDelayed(refreshDirty,100L)
+    }
+    private val actionGate by lazy { ProjectionActionGate(this,lists,{currentPreview},{groupNavigation}) { refreshContacts() } }
+
+    override fun currentListUsable()=currentPreview?.let(lists::current)==true && !isDestroyed && !isFinishing
+    override fun rowFocusGeneration()=groupNavigation
+    override fun loadPrivateListThumbnail(contact:Contact,deliver:(android.graphics.Bitmap)->Unit) {
+        val snapshot=currentPreview ?: return
+        if(contact.isPrivate() && currentListUsable()) lists.loadPrivateThumbnail(contact.id,snapshot.epoch,deliver)
+    }
+    override fun withCurrentContacts(shown:List<Contact>,stillCurrent:()->Boolean,action:(ArrayList<Contact>)->Unit) =
+        actionGate.resolve(shown,stillCurrent,action)
     private var pendingRingtoneProof: GroupRosterProof? = null
     private var ringtoneWriteInProgress = false
     private val memberLoad = com.shomer.contacts.helpers.ProviderLoadDeadline()
@@ -77,6 +116,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             return
         }
         group = supplied
+        lists.subscribe(dirtyCallback)
         savedInstanceState?.let { state ->
             val groupId = state.getLong(STATE_RINGTONE_GROUP)
             val digest = state.getString(STATE_RINGTONE_PROOF)
@@ -105,9 +145,18 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     override fun onResume() {
         super.onResume()
         if (!::group.isInitialized || isFinishing) return
-        refreshContacts()
+        resumed=true
+        if(ContactsChanges.pending) { ContactsChanges.pending=false; lists.invalidate() }
+        if(!currentListUsable()) refreshContacts()
         setupTopAppBar(binding.groupContactsAppbar, NavigationIcon.None)
         dpadCompactTopBar(binding.groupContactsAppbar, null)
+    }
+
+    override fun onPause() {
+        resumed=false
+        lists.retainOnLeave(currentPreview)
+        refreshHandler.removeCallbacks(refreshDirty)
+        super.onPause()
     }
 
     private var groupNavigation = 0L
@@ -134,7 +183,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             val contact = getFocusedContact()
             when (event.keyCode) {
                 KeyEvent.KEYCODE_CALL -> if (contact != null) {
-                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) callContact(contact)
+                    if (isFreshContactPress(event.action, event.repeatCount, event.isCanceled)) withCurrentContacts(listOf(contact)) { callContact(it.single()) }
                     return true
                 }
 
@@ -156,8 +205,10 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
         return super.dispatchKeyEvent(event)
     }
 
-    private fun messageContact(contact: Contact) = sendSmsToContact(contact) {
-        (binding.groupContactsList.adapter as? ContactsAdapter)?.contactItems?.any { it === contact } == true
+    private fun messageContact(contact: Contact) = withCurrentContacts(listOf(contact)) { fresh ->
+        sendSmsToContact(fresh.single()) {
+            currentListUsable() && (binding.groupContactsList.adapter as? ContactsAdapter)?.contactItems?.any { it === contact } == true
+        }
     }
 
     /** The Messages key: a message to the contact the green key would call. */
@@ -232,37 +283,73 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     }
 
     private fun fabClicked() {
-        SelectContactsDialog(this, allContacts, true, false, groupContacts) { addedContacts, removedContacts ->
-            ensureBackgroundThread {
-                addContactsToGroup(addedContacts, group.id!!)
-                removeContactsFromGroup(removedContacts, group.id!!)
-                refreshContacts()
+        if(!currentListUsable()) { toast(R.string.contacts_loading_preview); return }
+        val snapshot=currentPreview ?: return
+        SelectContactsDialog(this, allContacts, true, false, groupContacts,verifiedListSnapshot=true) { addedContacts, removedContacts ->
+            val changed=addedContacts+removedContacts
+            if(changed.isEmpty()) return@SelectContactsDialog
+            val added=addedContacts.mapTo(hashSetOf()) { it.listIdentity() }
+            runOnUiThread {
+                window.decorView.postDelayed({
+                    if(currentPreview!==snapshot) return@postDelayed
+                    withCurrentContacts(changed) { fresh ->
+                        ensureBackgroundThread {
+                            addContactsToGroup(fresh.filterTo(ArrayList()) { it.listIdentity() in added },group.id!!)
+                            removeContactsFromGroup(fresh.filterTo(ArrayList()) { it.listIdentity() !in added },group.id!!)
+                            lists.invalidate()
+                            refreshContacts()
+                        }
+                    }
+                },100L)
             }
         }
     }
 
-    private fun refreshContacts() {
+    private fun refreshContacts(allowTimeoutReplay:Boolean=true) {
         runOnUiThread {
             if (!::group.isInitialized || isFinishing || isDestroyed) return@runOnUiThread
-            val request = refreshState.beginGroups()
-            val positionOwner = getFocusedContact()
-            val navigation = groupNavigation
-            val initial = !wasInit
-            val groupId = group.id
-            getVisibleContacts { contacts ->
-                val all = ArrayList(contacts)
-                val members = all.filterTo(ArrayList()) { entry -> entry.groups.any { it.id == groupId } }
-                runOnUiThread publish@{
-                    if (!refreshState.isCurrentGroups(request) || isFinishing || isDestroyed) return@publish
-                    wasInit = true
-                    allContacts = all
-                    groupContacts = members
+            val attempt=refreshQueue.begin(ALL_TABS_MASK,allowTimeoutReplay) ?: return@runOnUiThread
+            val policy=ListPolicy.capture(this)
+            lists.prepare(policy)
+            val positionOwner=getFocusedContact()
+            val navigation=groupNavigation
+            val initial=!wasInit
+            val groupId=group.id
+            val request=rosterLoad.begin {
+                if(refreshQueue.deadlineExpired(attempt) && !isFinishing && !isDestroyed) toast(R.string.contacts_load_timed_out)
+            }
+            fun complete(snapshot:ListPreview?,members:ArrayList<Contact>?) {
+                if(isDestroyed || isFinishing) return
+                val result=refreshQueue.complete(attempt) ?: return
+                rosterLoad.finish(request)
+                if(result.publish && snapshot!=null && members!=null && lists.current(snapshot)) {
+                    if(snapshot.groups.none { it.id==groupId }) {
+                        toast(R.string.contacts_group_members_changed)
+                        finish()
+                        return
+                    }
+                    currentPreview=snapshot
+                    Contact.sorting=snapshot.policy.sorting
+                    Contact.startWithSurname=snapshot.policy.surnameFirst
+                    wasInit=true
+                    // Same exact projection used by the main screen. Member
+                    // actions resolve real current rows separately.
+                    allContacts=snapshot.rows
+                    groupContacts=members
                     binding.groupContactsPlaceholder2.beVisibleIf(members.isEmpty())
                     binding.groupContactsPlaceholder.beVisibleIf(members.isEmpty())
                     binding.groupContactsFastscroller.beVisibleIf(members.isNotEmpty())
                     updateContacts(ArrayList(members))
-                    if (initial || positionOwner != null) focusContent(positionOwner, navigation)
-                }
+                    if(initial || positionOwner!=null) focusContent(positionOwner,navigation)
+                } else if(snapshot==null && result.publish) toast(R.string.contacts_list_load_timed_out)
+                if(result.refreshMask!=0) refreshContacts(result.nextTimeoutReplay)
+            }
+            lists.read(policy) { snapshot ->
+                if(snapshot==null || !lists.current(snapshot)) { complete(null,null); return@read }
+                if(!lists.runAction {
+                    val members=snapshot.rows.filterTo(ArrayList()) { entry -> entry.groups.any { it.id==groupId } }
+                    runOnUiThread { complete(snapshot,members) }
+                }) complete(null,null)
             }
         }
     }
@@ -289,34 +376,43 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
             onUnavailable()
             if (!isFinishing && !isDestroyed) toast(R.string.contacts_load_timed_out)
         }
+        val policy=ListPolicy.capture(this)
+        val startEpoch=lists.generation()
         ensureBackgroundThread {
-            getVisibleContacts { contacts ->
-                val fresh = contacts.filterTo(ArrayList()) { person -> person.groups.any { it.id == id } }
-                val actual = groupProof(id, fresh)
-                runOnUiThread {
-                    if (!memberLoad.finish(request)) return@runOnUiThread
-                    confirmingMembers = false
-                    if (isFinishing || isDestroyed || group.id != id) {
-                        onUnavailable()
-                        return@runOnUiThread
-                    }
-                    if (expected != actual) {
-                        onUnavailable()
-                        toast(R.string.contacts_group_members_changed)
-                        refreshContacts()
-                    } else action(fresh)
+            val fresh=runCatching {
+                FastListReader.read(applicationContext,policy,startEpoch).rows.filterTo(ArrayList()) { member ->
+                    member.groups.any { it.id==id }
                 }
+            }.getOrNull()
+            val proof=fresh?.let { groupProof(id,it) }
+            runOnUiThread {
+                if (!memberLoad.finish(request)) return@runOnUiThread
+                confirmingMembers = false
+                if (isFinishing || isDestroyed || group.id != id) {
+                    onUnavailable()
+                    return@runOnUiThread
+                }
+                if(fresh==null || policy!=ListPolicy.capture(this) || startEpoch!=lists.generation() || expected!=proof) {
+                    onUnavailable()
+                    toast(R.string.contacts_group_members_changed)
+                    refreshContacts()
+                } else action(fresh)
             }
         }
     }
 
     override fun onDestroy() {
         memberLoad.cancel()
+        rosterLoad.cancel()
+        refreshQueue.close()
+        refreshHandler.removeCallbacks(refreshDirty)
+        lists.unsubscribe(dirtyCallback)
+        actionGate.cancel()
         super.onDestroy()
     }
 
     private fun displayedProof() =
-        if (::group.isInitialized) group.id?.let { groupProof(it, groupContacts) } else null
+        if (::group.isInitialized && currentListUsable()) group.id?.let { groupProof(it, groupContacts) } else null
 
     private fun sendSMSToGroup() = withFreshMembers(displayedProof()) { sendSMSToContacts(it) }
 
@@ -351,7 +447,8 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
                     contactClicked(it as Contact)
                 },
                 profileIconClick = {
-                    viewContact(it as Contact)
+                    val visual=it as Contact
+                    withCurrentContacts(listOf(visual)) { fresh -> openVerifiedView(fresh.single()) }
                 }
             ).apply {
                 binding.groupContactsList.adapter = this
@@ -383,18 +480,44 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
     }
 
     override fun refreshContacts(refreshTabsMask: Int) {
+        lists.invalidate()
         refreshContacts()
     }
 
+    private fun openVerifiedView(contact:Contact) {
+        val snapshot=currentPreview ?: return
+        if(!currentListUsable()) return
+        hideKeyboard()
+        Intent(this,ViewContactActivity::class.java).apply {
+            putExtra(CONTACT_ID,contact.id)
+            putExtra(IS_PRIVATE,contact.isPrivate())
+            putExtra(ViewContactActivity.VERIFIED_DETAIL_TOKEN,lists.offerVerifiedDetail(contact,snapshot))
+            startActivity(this)
+        }
+    }
+
     override fun contactClicked(contact: Contact) {
-        handleGenericContactClick(contact)
+        withCurrentContacts(listOf(contact)) { actual ->
+            val fresh=actual.single()
+            if(config.onContactClick==ON_CLICK_VIEW_CONTACT) openVerifiedView(fresh) else handleGenericContactClick(fresh)
+        }
     }
 
     override fun removeFromGroup(contacts: ArrayList<Contact>) {
-        ensureBackgroundThread {
-            removeContactsFromGroup(contacts, group.id!!)
-            refreshContacts()
-        }
+        val snapshot=currentPreview ?: return
+        val visible=contacts.mapNotNull { snapshot.rowsByIdentity[it.listIdentity()] }
+        if(visible.size!=contacts.size) return
+        // Popup actions run before the popup relinquishes window focus.
+        window.decorView.postDelayed({
+            if(currentPreview!==snapshot) return@postDelayed
+            withCurrentContacts(visible) { fresh ->
+                ensureBackgroundThread {
+                    removeContactsFromGroup(fresh, group.id!!)
+                    lists.invalidate()
+                    refreshContacts()
+                }
+            }
+        },100L)
     }
 
     private fun getDefaultRingtoneUri() = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE)

@@ -1,6 +1,14 @@
 package com.shomer.contacts.activities
 
-import com.shomer.contacts.helpers.getVisibleContactsWithSources
+import com.shomer.contacts.App
+import com.shomer.contacts.helpers.ContactProjectionOwner
+import com.shomer.contacts.helpers.ProjectionActionGate
+import com.shomer.contacts.helpers.ListPolicy
+import com.shomer.contacts.helpers.ListPreview
+import com.shomer.contacts.helpers.listIdentity
+import com.shomer.contacts.helpers.ContactRevision
+import com.shomer.contacts.helpers.AtomicContactWrites
+import com.shomer.contacts.helpers.ContactsChanges
 import com.google.android.material.snackbar.Snackbar
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -52,7 +60,7 @@ import com.shomer.contacts.helpers.RefreshQueue
 import com.shomer.contacts.helpers.ProviderLoadDeadline
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
-class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
+class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener, ContactProjectionOwner {
     companion object {
         private const val START_INSERT_ACTIVITY = 1
         private const val START_EDIT_ACTIVITY = 2
@@ -75,10 +83,44 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     private val tabFocusRequest = TabFocusRequest()
     private var verticalPress: ContactPress.Identity? = null
     private var lastMenuFocus: View? = null
+    private val lists get()=(application as App).contactLists
+    private var currentPreview:ListPreview?=null
+    private var pendingPreview:Pair<ListPreview,String?>?=null
+    private val layoutListener=android.view.ViewTreeObserver.OnGlobalLayoutListener { presentPending() }
+    private var requestFull=false
+    private var resumed=false
+    private var navigation=0L
+    private val refreshHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshDirty=Runnable { if(resumed && binding.viewPager.adapter!=null) requestContactRefresh(getTabsMask()) }
+    private val dirtyCallback:(Boolean)->Unit={ hard ->
+        if(hard) {
+            currentPreview=null
+            pendingPreview=null
+            getAllFragments().forEach { it?.clearUnavailable() }
+        }
+        refreshHandler.removeCallbacks(refreshDirty)
+        if(resumed) refreshHandler.postDelayed(refreshDirty,100L)
+    }
+    private val actionGate by lazy { ProjectionActionGate(this,lists,{currentPreview},{navigation}) { refreshContacts(getTabsMask()) } }
+
+    override fun rowFocusGeneration()=navigation
+    override fun currentListUsable()=currentPreview?.let(lists::current)==true && !isDestroyed && !isFinishing
+    override fun requestCompleteList() {
+        if(requestFull || currentPreview?.full==true && currentListUsable()) return
+        requestFull=true
+        requestContactRefresh(getTabsMask())
+    }
+    override fun loadPrivateListThumbnail(contact:Contact,deliver:(android.graphics.Bitmap)->Unit) {
+        val snapshot=currentPreview ?: return
+        if(contact.isPrivate() && currentListUsable()) lists.loadPrivateThumbnail(contact.id,snapshot.epoch,deliver)
+    }
+    override fun withCurrentContacts(shown:List<Contact>,stillCurrent:()->Boolean,action:(ArrayList<Contact>)->Unit) =
+        actionGate.resolve(shown,stillCurrent,action)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
+        lists.subscribe(dirtyCallback)
         setupOptionsMenu()
         isSelectContactIntent = intent.action == Intent.ACTION_PICK
         setupEdgeToEdge(
@@ -86,6 +128,8 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         )
 
         visibleTabs = ContactPickerPolicy.tabs(config.showTabs)
+        binding.viewPager.offscreenPageLimit=(visibleTabs.size-1).coerceAtLeast(1)
+        binding.viewPager.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
         if (isSelectContactIntent) {
             if (!ContactPickerPolicy.supports(intent.data, intent.type)) {
                 setResult(RESULT_CANCELED)
@@ -125,6 +169,11 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
     }
 
     override fun onDestroy() {
+        refreshHandler.removeCallbacksAndMessages(null)
+        pendingPreview=null
+        if(binding.viewPager.viewTreeObserver.isAlive) binding.viewPager.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+        lists.unsubscribe(dirtyCallback)
+        actionGate.cancel()
         providerLoad.cancel()
         refreshQueue.close()
         providerWarning?.dismiss()
@@ -135,13 +184,26 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun onResume() {
         super.onResume()
+        resumed=true
+        if(binding.viewPager.adapter!=null) {
+            if(ContactsChanges.pending) { ContactsChanges.pending=false; lists.invalidate(notify=false) }
+            if(!currentListUsable()) requestContactRefresh(getTabsMask())
+        }
         updateMenuColors()
         setupTabColors()
+    }
+
+    override fun onPause() {
+        resumed=false
+        lists.retainOnLeave(currentPreview)
+        refreshHandler.removeCallbacks(refreshDirty)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) {
+            navigation++
             tabFocusRequest.cancel()
             binding.root.cancelDpadFocusRetry()
         }
@@ -149,6 +211,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            navigation++
             tabFocusRequest.cancel()
             binding.root.cancelDpadFocusRetry()
         }
@@ -167,6 +230,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
         val freshPress = isFreshContactPress(event.action, event.repeatCount, event.isCanceled)
         if (freshPress) {
+            navigation++
             verticalPress = null
             tabFocusRequest.cancel()
             binding.root.cancelDpadFocusRetry()
@@ -404,16 +468,6 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     private fun getInactiveTabIndexes(activeIndex: Int) = (0 until binding.insertEditTabsHolder.tabCount).filter { it != activeIndex }
 
-    private fun getSelectedTabDrawableIds() = arrayOf(
-        org.fossify.commons.R.drawable.ic_person_vector,
-        org.fossify.commons.R.drawable.ic_star_vector
-    )
-
-    private fun getDeselectedTabDrawableIds() = arrayOf(
-        org.fossify.commons.R.drawable.ic_person_outline_vector,
-        org.fossify.commons.R.drawable.ic_star_outline_vector
-    )
-
     override fun refreshContacts(refreshTabsMask: Int) {
         runOnUiThread { requestContactRefresh(refreshTabsMask) }
     }
@@ -446,75 +500,96 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             }
         }
         val request = providerLoad.begin(::warnIfTimedOut)
-
-        fun completeRefresh() = refreshQueue.complete(attempt)?.also { result ->
+        val policy=ListPolicy.capture(this)
+        lists.prepare(policy)
+        val full=requestFull || binding.insertEditMenu.isSearchOpen
+        if(currentPreview?.policy?.let { it!=policy }==true) {
+            currentPreview=null
+            pendingPreview=null
+            getAllFragments().forEach { it?.clearUnavailable() }
+        }
+        fun finish(snapshot:ListPreview?) {
+            if(isDestroyed || isFinishing) return
+            val result=refreshQueue.complete(attempt) ?: return
             providerLoad.finish(request)
-            if (result.refreshMask != 0 && !isDestroyed && !isFinishing) {
-                requestContactRefresh(result.refreshMask, result.nextTimeoutReplay)
-            }
-        }
-        ensureBackgroundThread {
-            try {
-                getVisibleContactsWithSources { result, sources ->
-                    val contacts = result.filterTo(ArrayList()) { contact ->
-                        ContactPickerPolicy.canShow(picker, contact.isPrivate(), mime, contact.phoneNumbers.isNotEmpty(), contact.emails.isNotEmpty())
-                    }
-                    runOnUiThread publish@{
-                        if (isDestroyed || isFinishing || completeRefresh()?.publish != true) return@publish
-                        if (picker && !hasPermission(PERMISSION_READ_CONTACTS)) {
-                            toast(R.string.picker_read_permission_required)
-                            finish()
-                            return@publish
-                        }
-                        providerWarning?.dismiss()
-                        providerWarning = null
-                        val placeholder = when (mime) {
-                            Email.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_emails)
-                            Phone.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_phone_numbers)
-                            else -> null
-                        }
-                        val panes = listOf(TAB_CONTACTS to R.id.contacts_fragment, TAB_FAVORITES to R.id.favorites_fragment)
-                        panes.forEach { (tab, id) ->
-                            if (attempt.mask and tab != 0) {
-                                findViewById<MyViewPagerFragment<*>>(id)?.apply {
-                                    skipHashComparing = true
-                                    refreshContacts(contacts, placeholder, sources)
-                                }
-                            }
-                        }
-                    }
+            if(snapshot!=null && result.publish && lists.current(snapshot)) {
+                currentPreview=snapshot
+                requestFull=false
+                providerWarning?.dismiss()
+                providerWarning=null
+                Contact.sorting=snapshot.policy.sorting
+                Contact.startWithSurname=snapshot.policy.surnameFirst
+                val placeholder = when (mime) {
+                    Email.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_emails)
+                    Phone.CONTENT_ITEM_TYPE -> getString(R.string.no_contacts_with_phone_numbers)
+                    else -> null
                 }
-            } catch (_: Exception) {
+                // Every visible pane is derived from this same immutable subset.
+                pendingPreview=snapshot to placeholder
+                presentPending()
+                if(!snapshot.full && snapshot.rows.size<=5000) refreshHandler.postDelayed({
+                    if(resumed && currentPreview===snapshot && currentListUsable() && !requestFull && !binding.insertEditMenu.isSearchOpen)
+                        lists.prewarm(snapshot.policy)
+                },450L)
+            } else if(snapshot==null) {
+                requestFull=false
+                showProviderTimeout()
+            }
+            if(result.refreshMask!=0) requestContactRefresh(result.refreshMask,result.nextTimeoutReplay)
+        }
+        fun received(snapshot:ListPreview?) {
+            if(snapshot==null || !lists.current(snapshot)) { finish(null); return }
+            // Build filtered rows and their signatures on the worker, never
+            // materialize private photos or iterate every row on the UI thread.
+            if(!lists.runAction {
+                val filtered=runCatching {
+                    snapshot.subset { contact ->
+                        ContactPickerPolicy.canShow(picker,contact.isPrivate(),mime,contact.phoneNumbers.isNotEmpty(),contact.emails.isNotEmpty())
+                    }
+                }.getOrNull()
                 runOnUiThread {
-                    if (!isDestroyed && !isFinishing) {
-                        warnIfTimedOut()
-                        completeRefresh()
-                    }
+                    if(picker && !hasPermission(PERMISSION_READ_CONTACTS)) {
+                        toast(R.string.picker_read_permission_required)
+                        this@InsertOrEditContactActivity.finish()
+                    } else finish(filtered)
                 }
-            }
+            }) finish(null)
         }
+        lists.read(policy,full,::received)
+    }
+
+    private fun presentPending() {
+        val (snapshot,placeholder)=pendingPreview ?: return
+        if(currentPreview!==snapshot || !currentListUsable()) { pendingPreview=null; return }
+        val panes=getAllFragments().filterNotNull()
+        if(panes.size!=visibleTabs.size) return
+        pendingPreview=null
+        panes.forEach { it.publishPrepared(snapshot,placeholder) }
     }
 
     override fun contactClicked(contact: Contact) {
+        val snapshot=currentPreview ?: return
+        if(!currentListUsable() || snapshot.rowsByIdentity[contact.listIdentity()]!==contact) {
+            toast(R.string.contacts_row_changed)
+            refreshContacts(getTabsMask())
+            return
+        }
         hideKeyboard()
         if (isSelectContactIntent) {
-            resolvePickedContact(contact)
-        } else {
+            val revision=snapshot.revisions[contact.listIdentity()] ?: return
+            resolvePickedContact(contact,revision)
+        } else withCurrentContacts(listOf(contact)) { actual ->
+            val fresh=actual.single()
             val phoneNumber = getPhoneNumberFromIntent(intent) ?: ""
             val email = getEmailFromIntent(intent) ?: ""
             Intent(applicationContext, EditContactActivity::class.java).apply {
-                data = getContactPublicUri(contact)
+                data = if(fresh.isPrivate()) Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_LOOKUP_URI,"local_${fresh.id}")
+                    else android.content.ContentUris.withAppendedId(ContactsContract.RawContacts.CONTENT_URI,fresh.id.toLong())
+                putExtra(CONTACT_ID,fresh.id)
                 action = ADD_NEW_CONTACT_NUMBER
-
-                if (phoneNumber.isNotEmpty()) {
-                    putExtra(KEY_PHONE, phoneNumber)
-                }
-
-                if (email.isNotEmpty()) {
-                    putExtra(KEY_EMAIL, email)
-                }
-
-                putExtra(IS_PRIVATE, contact.isPrivate())
+                if (phoneNumber.isNotEmpty()) putExtra(KEY_PHONE, phoneNumber)
+                if (email.isNotEmpty()) putExtra(KEY_EMAIL, email)
+                putExtra(IS_PRIVATE, fresh.isPrivate())
                 startActivityForResult(this, START_EDIT_ACTIVITY)
             }
         }
@@ -528,34 +603,38 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    private fun resolvePickedContact(contact: Contact) {
+    private fun resolvePickedContact(contact: Contact, expected: ContactRevision) {
         if (isResolvingSelection || contact.isPrivate() || contact.id <= 0 || contact.contactId <= 0) return
         val mime = specialMimeType
         val picker = LiveContactPicker(this)
         val request = beginSelection()
         ensureBackgroundThread {
+            val writer=AtomicContactWrites(this)
+            val matches=runCatching { writer.revision(contact.id)==expected }.getOrDefault(false)
             val selection = runCatching {
-                if (mime == null) {
+                if (matches && mime == null) {
                     picker.contactUri(contact.id, contact.contactId.toLong())
                 } else null
             }.getOrNull()
-            val rows = if (mime == null) emptyList() else runCatching {
+            val rows = if (mime == null || !matches) emptyList() else runCatching {
                 picker.fields(contact.id, contact.contactId.toLong(), mime)
             }.getOrDefault(emptyList())
+            val unchanged=runCatching { writer.revision(contact.id)==expected }.getOrDefault(false)
             runOnUiThread {
                 if (!selectionDeadline.finish(request) || isDestroyed || isFinishing) return@runOnUiThread
+                if(!unchanged || !currentListUsable()) { returnPickedUri(null); return@runOnUiThread }
                 if (mime == null) {
                     returnPickedUri(selection)
                 } else when (rows.size) {
                     0 -> returnPickedUri(null)
-                    1 -> returnPickedField(rows.single(), contact.id, contact.contactId.toLong(), mime)
+                    1 -> returnPickedField(rows.single(), contact.id, contact.contactId.toLong(), mime, expected)
                     else -> {
                         var chosen = false
                         val dialog = AlertDialog.Builder(this)
                             .setTitle(R.string.select_contact_detail)
                             .setItems(rows.map { it.value }.toTypedArray()) { _, index ->
                                 chosen = true
-                                returnPickedField(rows[index], contact.id, contact.contactId.toLong(), mime)
+                                returnPickedField(rows[index], contact.id, contact.contactId.toLong(), mime, expected)
                             }
                             .setNegativeButton(org.fossify.commons.R.string.cancel, null)
                             .create()
@@ -568,11 +647,13 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
         }
     }
 
-    private fun returnPickedField(field: LiveContactPicker.Field, rawId: Int, aggregateId: Long, mime: String) {
+    private fun returnPickedField(field: LiveContactPicker.Field, rawId: Int, aggregateId: Long, mime: String, expected: ContactRevision) {
         val request = beginSelection()
         ensureBackgroundThread {
             val uri = runCatching {
-                LiveContactPicker(this).fieldUri(field, rawId, aggregateId, mime)
+                val writer=AtomicContactWrites(this)
+                if(writer.revision(rawId)!=expected) null
+                else LiveContactPicker(this).fieldUri(field,rawId,aggregateId,mime)?.takeIf { writer.revision(rawId)==expected }
             }.getOrNull()
             runOnUiThread {
                 if (!selectionDeadline.finish(request) || isDestroyed || isFinishing) return@runOnUiThread

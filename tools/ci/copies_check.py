@@ -268,7 +268,7 @@ def saved_for_the_caller():
     assert "Yocheved" in sh("content query --uri content://com.android.contacts/contacts --projection display_name")
 
 
-def picked():
+def picked(long_press=False):
     sh("logcat -c")
     enter("pick")
     # Other tests import hundreds of contacts before this one; Aaron is not
@@ -286,13 +286,55 @@ def picked():
         time.sleep(0.7)
     assert expected, f"No visible provider contact: {texts}"
     walk_to(expected, *["DPAD_DOWN"] * 6)
-    press("DPAD_CENTER")
+    if long_press:
+        sh("input keyevent --longpress DPAD_CENTER")
+    else:
+        press("DPAD_CENTER")
     got = told_the_caller()
     assert len(got) == 1 and got[0][0] == "-1" and got[0][1].startswith("content://"), got
     assert top().startswith("test.caller/"), top()
     returned = sh("content query --uri " + shlex.quote(got[0][1]) + " --projection display_name")
     assert any(line.split("display_name=", 1)[1] == expected for line in returned.splitlines()
                if "display_name=" in line), (expected, returned)
+
+
+def picked_long_ok():
+    picked(long_press=True)
+    print("PASS: held OK in the Android picker selects the exact row without main-list actions",flush=True)
+
+
+def grouped_contact():
+    title="ShomerQAGroup"
+    groups_uri="content://com.android.contacts/groups"
+    data_uri="content://com.android.contacts/data"
+    sh(f"content insert --uri {groups_uri} --bind account_name:n: --bind account_type:n: --bind title:s:{title} --bind auto_add:i:0 --bind favorites:i:0")
+    groups=sh(f"content query --uri {groups_uri} --projection _id:title")
+    group_ids=[int(m.group(1)) for line in groups.splitlines() if title in line and (m:=re.search(r"_id=(\d+)",line))]
+    assert len(group_ids)==1,groups
+    group_id=group_ids[0]
+    phone=sh(f"content query --uri content://com.android.contacts/data/phones --projection raw_contact_id:display_name")
+    raw=next(int(m.group(1)) for line in phone.splitlines() if "display_name=Aaron" in line and (m:=re.search(r"raw_contact_id=(\d+)",line)))
+    sh(f"content insert --uri {data_uri} --bind raw_contact_id:i:{raw} --bind mimetype:s:vnd.android.cursor.item/group_membership --bind data1:i:{group_id}")
+    member=sh(f"content query --uri {data_uri} --projection raw_contact_id:mimetype:data1")
+    assert any(f"raw_contact_id={raw}" in line and "group_membership" in line and f"data1={group_id}" in line for line in member.splitlines()),"Group provider fixture missing"
+    enter("icon")
+    wait_for("Contacts")
+    press("DPAD_DOWN")
+    press("DPAD_RIGHT")
+    press("DPAD_RIGHT")
+    wait_for(title)
+    walk_to(f"{title} (1)", *["DPAD_DOWN"]*5)
+    press("DPAD_CENTER")
+    wait_for("Aaron")
+    assert "GroupContactsActivity" in top(),top()
+    walk_to("Aaron", *["DPAD_DOWN"]*5)
+    press("DPAD_CENTER")
+    wait_for("Aaron")
+    assert "ViewContactActivity" in top(),top()
+    press("BACK")
+    wait_for("Aaron")
+    assert "GroupContactsActivity" in top(),top()
+    print("PASS: exact projected group opens its actual provider contact and returns to the group",flush=True)
 
 
 def picker_tree():
@@ -416,7 +458,7 @@ def pick_interrupted():
 
 
 failed = {word: n for word, n in told.items() if word != "ok"}
-for check in (half_written, untouched_form, saved_for_the_caller, picked, pick_interrupted, add_number_picker_navigation):
+for check in (half_written, untouched_form, saved_for_the_caller, picked, picked_long_ok, pick_interrupted, add_number_picker_navigation, grouped_contact):
     fresh()
     try:
         check()

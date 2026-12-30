@@ -39,6 +39,7 @@ import com.shomer.contacts.helpers.makeRoundAddButton
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.PendingSearchFocus
 import com.shomer.contacts.helpers.ContactSearchIndex
+import com.shomer.contacts.helpers.ContactProjectionOwner
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
@@ -231,7 +232,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     }
 
     /** MainActivity supplies immutable prefiltered signatures and rows from its provider worker. */
-    internal fun publishPrepared(snapshot:ListPreview) {
+    internal fun publishPrepared(snapshot:ListPreview,placeholderText:String?=null) {
         val owner=activity ?: return
         if(owner.isDestroyed || owner.isFinishing) return
         val wasComplete=listComplete
@@ -244,8 +245,11 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         }
         val signature=if(this is FavoritesFragment) snapshot.favoritesSignature else snapshot.contactsSignature
         allContacts=snapshot.rows
-        listPlaceholderOverride=null
-        innerBinding.fragmentPlaceholder2.tag=null
+        listPlaceholderOverride=placeholderText
+        if(placeholderText!=null) {
+            innerBinding.fragmentPlaceholder2.tag=AVOID_CHANGING_VISIBILITY_TAG
+            innerBinding.fragmentPlaceholder2.beGone()
+        } else innerBinding.fragmentPlaceholder2.tag=null
         if(listState.query==null) restoreListPlaceholder()
         if(this is GroupsFragment) {
             listState.beginGroups()
@@ -398,13 +402,13 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
     }
 
     private fun applySearch(fixedText: String) {
-        if(this !is GroupsFragment && !listComplete && activity is MainActivity) {
+        if(this !is GroupsFragment && !listComplete && activity is ContactProjectionOwner) {
             cancelSearchWork(keepFocusFor=fixedText)
             searchPending=true
             lastAppliedSearch=fixedText
             innerBinding.fragmentPlaceholder.text=context.getString(R.string.contacts_searching)
             showSearchResults(false)
-            (activity as MainActivity).requestCompleteList()
+            (activity as ContactProjectionOwner).requestCompleteList()
             return
         }
         val adapter = innerBinding.fragmentList.adapter

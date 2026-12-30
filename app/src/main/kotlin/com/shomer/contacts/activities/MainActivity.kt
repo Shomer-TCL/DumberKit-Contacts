@@ -2,6 +2,7 @@ package com.shomer.contacts.activities
 
 import com.shomer.contacts.helpers.MessageKeyTarget
 import com.shomer.contacts.App
+import com.shomer.contacts.helpers.ContactProjectionOwner
 import com.shomer.contacts.helpers.ListPolicy
 import com.shomer.contacts.helpers.ListPreview
 import com.shomer.contacts.helpers.listIdentity
@@ -94,7 +95,7 @@ import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Arrays
 import java.util.Locale
 
-class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored, MessageKeyTarget {
+class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored, MessageKeyTarget, ContactProjectionOwner {
     private var werePermissionsHandled = false
     private var isFirstResume = true
     private val refreshQueue = RefreshQueue()
@@ -1262,26 +1263,26 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         }
     }
 
-    internal fun requestCompleteList() {
+    override fun requestCompleteList() {
         if(currentPreview?.full==true && currentListUsable()) return
         if(requestFull) return
         requestFull=true
         requestContactRefresh(ALL_TABS_MASK)
     }
 
-    internal fun rowFocusGeneration()=focusNavigation
+    override fun rowFocusGeneration()=focusNavigation
     internal fun noteVisibleListRow(list:RecyclerView) {
         if(!loggedFirstRows && currentPreview!=null && getCurrentFragment()?.getListView()===list) {
             loggedFirstRows=true
             android.util.Log.d("ContactListTiming","first_rows_ms=${android.os.SystemClock.elapsedRealtime()-listEnteredAt}")
         }
     }
-    internal fun loadPrivateListThumbnail(contact:Contact,deliver:(android.graphics.Bitmap)->Unit) {
+    override fun loadPrivateListThumbnail(contact:Contact,deliver:(android.graphics.Bitmap)->Unit) {
         val preview=currentPreview ?: return
         if(contact.isPrivate() && currentListUsable()) lists.loadPrivateThumbnail(contact.id,preview.epoch,deliver)
     }
 
-    internal fun currentListUsable():Boolean {
+    override fun currentListUsable():Boolean {
         val snapshot=currentPreview ?: return false
         return snapshot.epoch==lists.generation() && snapshot.policy==ListPolicy.capture(this) &&
             !isDestroyed && !isFinishing
@@ -1391,7 +1392,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
     /** A preview row is a visual projection only. Re-read the actual record before an action. */
     private var resolvingAction=false
     private var actionRequest=0L
-    internal fun withCurrentContacts(shown:List<Contact>, stillCurrent:()->Boolean={true}, action:(ArrayList<Contact>)->Unit) {
+    override fun withCurrentContacts(shown:List<Contact>, stillCurrent:()->Boolean, action:(ArrayList<Contact>)->Unit) {
         val snapshot=currentPreview
         if(resolvingAction || snapshot==null || !currentListUsable() || shown.isEmpty()) {
             toast(R.string.contacts_loading_preview)
@@ -1415,22 +1416,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         val owner=getCurrentFragment()
         val focusRequest=focusNavigation
         if(!lists.runAction {
-            val fresh=runCatching {
-                val helper=ContactsHelper(applicationContext)
-                val writer=AtomicContactWrites(applicationContext)
-                shown.mapTo(ArrayList()) { visual ->
-                    val key=visual.listIdentity()
-                    val expected=snapshot.revisions[key]
-                    if(!key.privateStore) check(expected!=null && writer.revision(key.rawId)==expected)
-                    val contact=checkNotNull(helper.getContactWithId(key.rawId,key.privateStore))
-                    fun phones(c:Contact)=c.phoneNumbers.groupingBy { it }.eachCount()
-                    check(contact.listIdentity()==key && contact.source==visual.source &&
-                        ListOrdering.name(contact,snapshot.policy.surnameFirst)==ListOrdering.name(visual,snapshot.policy.surnameFirst) &&
-                        contact.starred==visual.starred && phones(contact)==phones(visual))
-                    if(!key.privateStore) check(writer.revision(key.rawId)==expected)
-                    contact
-                }
-            }.getOrNull()
+            val fresh=lists.resolveRows(snapshot,shown)
             runOnUiThread {
                 if(request!=actionRequest) return@runOnUiThread
                 resolvingAction=false

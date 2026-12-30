@@ -62,9 +62,24 @@ internal data class ListPreview(
     val favorites: List<Contact>,
     val favoritesSignature: List<Int>,
     val suggestedSource: String,
+    private val sharedSearchIndex: ContactSearchIndex? = null,
 ) {
     val searchIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ContactSearchIndex(rows) { ListOrdering.name(it, policy.surnameFirst) }
+        sharedSearchIndex ?: ContactSearchIndex(rows) { ListOrdering.name(it, policy.surnameFirst) }
+    }
+
+    // External Android pickers filter the existing exact rows rather than
+    // rebuilding or querying the phonebook. Never expose hidden private rows.
+    fun subset(allowed: (Contact) -> Boolean): ListPreview {
+        val visible=rows.filterTo(ArrayList(),allowed)
+        val chosen=favorites.filter(allowed)
+        val signatures=rows.indices.associate { rows[it].listIdentity() to contactsSignature[it] }
+        val identities=visible.associateBy { it.listIdentity() }
+        return copy(rows=visible, rowsByIdentity=identities,
+            revisions=revisions.filterKeys { it in identities },
+            contactsSignature=visible.map { signatures.getValue(it.listIdentity()) },
+            favorites=chosen, favoritesSignature=chosen.map { signatures.getValue(it.listIdentity()) },
+            sharedSearchIndex=if(full) searchIndex else null)
     }
 
     /** Bound retained memory, including the full search fields and their prepared keys. */
@@ -74,8 +89,10 @@ internal data class ListPreview(
             row.nickname.length + row.photoUri.length + row.thumbnailUri.length + row.source.length +
             row.phoneNumbers.sumOf { it.value.length.toLong() + it.normalizedNumber.length + it.label.length } +
             row.emails.sumOf { it.value.length.toLong() + it.label.length } +
-            row.addresses.sumOf { it.value.length.toLong() * 2 } +
-            row.IMs.sumOf { it.value.length.toLong() } + row.notes.length.toLong() * 2 +
+            row.addresses.sumOf { a -> a.value.length.toLong()*2 + a.label.length + a.country.length + a.region.length +
+                a.city.length + a.postcode.length + a.pobox.length + a.street.length + a.neighborhood.length } +
+            row.events.sumOf { it.value.length.toLong() } +
+            row.IMs.sumOf { it.value.length.toLong()+it.label.length } + row.notes.length.toLong() * 2 +
             row.websites.sumOf { it.length.toLong() } +
             row.groups.sumOf { it.title.length.toLong() } + row.organization.company.length + row.organization.jobPosition.length
     } <= 1_500_000
@@ -201,7 +218,8 @@ internal class ContactListRepository(private val app: Application) {
     // Only the latest waiting screen is kept; do not queue private snapshots for abandoned activities.
     private var reading=false
     private var eligible=java.lang.ref.WeakReference<ListPreview>(null)
-    private var waiting: (() -> Unit)?=null
+    private data class WaitingRead(val run: () -> Unit, val discard: () -> Unit)
+    private var waiting: WaitingRead?=null
     private var observersInstalled=false
     private var accountListenerInstalled=false
     @Volatile private var roomInstalled=false
@@ -235,6 +253,28 @@ internal class ContactListRepository(private val app: Application) {
     private val thumbnails=java.util.concurrent.ThreadPoolExecutor(1,1,15L,java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.ArrayBlockingQueue(6),java.util.concurrent.ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
     fun generation()=epoch.get()
+    fun current(snapshot:ListPreview)=snapshot.epoch==epoch.get() && snapshot.policy==ListPolicy.capture(app)
+
+    /** Same security/identity checks formerly exclusive to the main list. This
+     * runs on the action worker, and never turns a preview row into write data. */
+    fun resolveRows(snapshot:ListPreview,shown:List<Contact>):ArrayList<Contact>? = runCatching {
+        check(current(snapshot))
+        val helper=ContactsHelper(app)
+        val writer=AtomicContactWrites(app)
+        shown.mapTo(ArrayList()) { visual ->
+            val key=visual.listIdentity()
+            check(snapshot.rowsByIdentity[key]===visual)
+            val expected=snapshot.revisions[key]
+            if(!key.privateStore) check(expected!=null && writer.revision(key.rawId)==expected)
+            val contact=checkNotNull(helper.getContactWithId(key.rawId,key.privateStore))
+            fun phones(c:Contact)=c.phoneNumbers.groupingBy { it }.eachCount()
+            check(contact.listIdentity()==key && contact.source==visual.source &&
+                ListOrdering.name(contact,snapshot.policy.surnameFirst)==ListOrdering.name(visual,snapshot.policy.surnameFirst) &&
+                contact.starred==visual.starred && phones(contact)==phones(visual))
+            if(!key.privateStore) check(writer.revision(key.rawId)==expected)
+            contact
+        }.also { check(current(snapshot)) }
+    }.getOrNull()
     fun subscribe(callback:(Boolean)->Unit) { dirtyCallbacks.add(callback) }
     fun unsubscribe(callback:(Boolean)->Unit) {
         dirtyCallbacks.remove(callback)
@@ -362,11 +402,17 @@ internal class ContactListRepository(private val app: Application) {
                         hold(valid)
                     }
                     android.util.Log.d("ContactListTiming","preview_ms=${SystemClock.elapsedRealtime()-start} ready=${valid!=null}")
-                    val next=waiting; waiting=null; next?.invoke()
+                    val next=waiting; waiting=null; next?.run?.invoke()
                     deliver(valid)
                 }
             }
         }
-        if(reading) waiting=work else work()
+        if(reading) {
+            // A newly foregrounded surface supersedes an abandoned waiting
+            // request; release that screen's local refresh gate as well.
+            val previous=waiting
+            waiting=WaitingRead(work) { deliver(null) }
+            previous?.let { discarded -> main.post { discarded.discard() } }
+        } else work()
     }
 }

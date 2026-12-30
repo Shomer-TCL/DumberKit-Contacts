@@ -15,6 +15,7 @@ import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.commons.views.MyLinearLayoutManager
 import org.fossify.commons.views.MyRecyclerView
 import com.shomer.contacts.activities.MainActivity
+import com.shomer.contacts.activities.InsertOrEditContactActivity
 import com.shomer.contacts.activities.SimpleActivity
 import com.shomer.contacts.adapters.ContactsAdapter
 import com.shomer.contacts.databinding.FragmentFavoritesBinding
@@ -23,6 +24,7 @@ import com.shomer.contacts.dialogs.SelectContactsDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.viewContact
 import com.shomer.contacts.helpers.LOCATION_FAVORITES_TAB
+import com.shomer.contacts.helpers.LOCATION_INSERT_OR_EDIT
 import com.shomer.contacts.helpers.updateContactFavorite
 import com.shomer.contacts.interfaces.RefreshContactsListener
 
@@ -75,13 +77,13 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
         if (publishRows) setupViewVisibility(favouriteContacts.isNotEmpty())
         val currAdapter = getRecyclerAdapter()
 
-        val viewType = context.config.viewType
+        val viewType = if(activity is InsertOrEditContactActivity) org.fossify.commons.helpers.VIEW_TYPE_LIST else context.config.viewType
         setFavoritesViewType(viewType)
         initZoomListener(viewType)
 
         if (currAdapter == null || forceListRedraw) {
             forceListRedraw = false
-            val location = LOCATION_FAVORITES_TAB
+            val location = if(activity is InsertOrEditContactActivity) LOCATION_INSERT_OR_EDIT else LOCATION_FAVORITES_TAB
 
             ContactsAdapter(
                 activity = activity as SimpleActivity,
@@ -91,16 +93,16 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 viewType = viewType,
                 removeListener = null,
                 recyclerView = innerBinding.fragmentList,
-                enableDrag = true,
+                enableDrag = activity !is InsertOrEditContactActivity,
                 itemClick = {
                     (activity as RefreshContactsListener).contactClicked(it as Contact)
                 },
-                profileIconClick = {
-                    val contact=it as Contact
+                profileIconClick = if(activity is InsertOrEditContactActivity) null else ({ item: Any ->
+                    val contact=item as Contact
                     val owner=activity
                     if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.openVerifiedView(rows.single()) }
                     else owner?.viewContact(contact)
-                }
+                })
             ).apply {
                 innerBinding.fragmentList.adapter = this
                 setupZoomListener(zoomListener)

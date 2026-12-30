@@ -1,6 +1,9 @@
 package com.shomer.contacts.activities
 
-import com.shomer.contacts.helpers.getVisibleContacts
+import com.shomer.contacts.App
+import com.shomer.contacts.helpers.ListPolicy
+import com.shomer.contacts.helpers.ListOrdering
+import com.shomer.contacts.helpers.NameSuggestionIndex
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -2459,6 +2462,7 @@ open class EditContactActivity : ContactActivity() {
     }
 
     private var nameAutocompleteBinding = 0L
+    private var nameAutocompleteLoading = false
     private var nameAutocompleteEpoch = 0L
     private var nameAutocompleteField: MyAutoCompleteTextView? = null
     private var nameAutocompleteText: String? = null
@@ -2474,33 +2478,58 @@ open class EditContactActivity : ContactActivity() {
     private fun setupAutoComplete(nameTextViews: List<MyAutoCompleteTextView>) {
         cancelNameAutocomplete()
         val load = ++nameAutocompleteBinding
-        getVisibleContacts { contacts ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed || nameAutocompleteBinding != load) return@runOnUiThread
-                for (view in nameTextViews) {
-                    val adapter = AutoCompleteTextViewAdapter(this, contacts) { query ->
-                        if (nameAutocompleteField === view && nameAutocompleteText == query && view.isAttachedToWindow &&
-                            view.hasFocus() && view.hasWindowFocus() && !isFinishing && !isDestroyed && !saveGate.active &&
-                            !deleteGate.active && view.text.toString() == query) nameAutocompleteEpoch else null
-                    }
-                    view.setAdapter(adapter)
-                    nameAutocompleteWatchers.remove(view)?.let(view::removeTextChangedListener)
-                    nameAutocompleteWatchers[view] = view.doAfterTextChanged {
-                        if (view.isPerformingCompletion || !view.hasFocus() || !view.hasWindowFocus()) return@doAfterTextChanged
-                        nameAutocompleteEpoch++
-                        nameAutocompleteField = view
-                        nameAutocompleteText = it?.toString()
-                    }
-                    view.setOnItemClickListener { _, _, position, _ ->
-                        val selectedContact = adapter.resultList.getOrNull(position) ?: return@setOnItemClickListener
-                        cancelNameAutocomplete()
-                        if (binding.contactFirstName.isVisible()) binding.contactFirstName.setText(selectedContact.firstName, false)
-                        if (binding.contactMiddleName.isVisible()) binding.contactMiddleName.setText(selectedContact.middleName, false)
-                        if (binding.contactSurname.isVisible()) binding.contactSurname.setText(selectedContact.surname, false)
-                        cancelNameAutocomplete()
+        nameAutocompleteLoading=true
+        val lists=(application as App).contactLists
+        val policy=ListPolicy.capture(this)
+        lists.prepare(policy)
+        lists.read(policy) { snapshot ->
+            if(isFinishing || isDestroyed || nameAutocompleteBinding!=load) return@read
+            if(snapshot==null || !lists.current(snapshot)) {
+                nameAutocompleteLoading=false
+                return@read
+            }
+            if(!lists.runAction {
+                val suggestions=NameSuggestionIndex(snapshot.rows) { ListOrdering.name(it,policy.surnameFirst) }
+                runOnUiThread {
+                    if(isFinishing || isDestroyed || nameAutocompleteBinding!=load) return@runOnUiThread
+                    nameAutocompleteLoading=false
+                    if(!lists.current(snapshot)) return@runOnUiThread
+                    for(view in nameTextViews) {
+                        val adapter=AutoCompleteTextViewAdapter(this,snapshot.rows,suggestions) { query ->
+                            if(lists.current(snapshot) && nameAutocompleteField===view && nameAutocompleteText==query &&
+                                view.isAttachedToWindow && view.hasFocus() && view.hasWindowFocus() && !isFinishing &&
+                                !isDestroyed && !saveGate.active && !deleteGate.active && view.text.toString()==query)
+                                nameAutocompleteEpoch else null
+                        }
+                        view.setAdapter(adapter)
+                        nameAutocompleteWatchers.remove(view)?.let(view::removeTextChangedListener)
+                        nameAutocompleteWatchers[view]=view.doAfterTextChanged {
+                            if(view.isPerformingCompletion || !view.hasFocus() || !view.hasWindowFocus()) return@doAfterTextChanged
+                            if(!lists.current(snapshot)) {
+                                view.dismissDropDown()
+                                if(!nameAutocompleteLoading) setupAutoComplete(nameTextViews)
+                                return@doAfterTextChanged
+                            }
+                            nameAutocompleteEpoch++
+                            nameAutocompleteField=view
+                            nameAutocompleteText=it?.toString()
+                        }
+                        view.setOnItemClickListener { _,_,position,_ ->
+                            if(!lists.current(snapshot)) {
+                                cancelNameAutocomplete()
+                                view.dismissDropDown()
+                                return@setOnItemClickListener
+                            }
+                            val selectedContact=adapter.resultList.getOrNull(position) ?: return@setOnItemClickListener
+                            cancelNameAutocomplete()
+                            if(binding.contactFirstName.isVisible()) binding.contactFirstName.setText(selectedContact.firstName,false)
+                            if(binding.contactMiddleName.isVisible()) binding.contactMiddleName.setText(selectedContact.middleName,false)
+                            if(binding.contactSurname.isVisible()) binding.contactSurname.setText(selectedContact.surname,false)
+                            cancelNameAutocomplete()
+                        }
                     }
                 }
-            }
+            }) nameAutocompleteLoading=false
         }
     }
 

@@ -73,6 +73,20 @@ class ContactSearchIndexTest {
         println("SEARCH_BENCHMARK synthetic_rows=${rows.size} queries=${queries.size} index_build_ns=$buildNanos legacy_ns=$referenceNanos indexed_ns=$indexedNanos")
     }
 
+    @Test fun sharedEditorIndexRanksPrefixesAndKeepsThirtyFiveCapAcrossFields() {
+        val people=(1..200).map { row(it,if(it%2==0) "Émile" else "Other Emile") }
+        var reads=0
+        val index=NameSuggestionIndex(people) { reads++; ListOrdering.name(it,false) }
+        repeat(8) {
+            val result=index.find("Emile")
+            assertEquals(35,result.size)
+            assertTrue(result.all { it.firstName=="Émile" })
+        }
+        assertEquals(200,reads)
+        assertTrue(index.find("").isEmpty())
+        assertTrue(index.find("No such name").isEmpty())
+    }
+
     @Test fun sharedIndexKeepsSubsetOrderAndExactNamespaces() {
         val system=row(7,"Echo")
         val privateRow=row(7,"Echo",SMT_PRIVATE)

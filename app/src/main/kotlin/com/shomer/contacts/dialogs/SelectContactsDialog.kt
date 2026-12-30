@@ -67,15 +67,11 @@ class SelectContactsDialog(
                 selectContactList, contactClickCallback
             )
 
-            if (root.context.areSystemAnimationsEnabled) {
-                selectContactList.scheduleLayoutAnimation()
-            }
-
             selectContactList.beVisibleIf(allContacts.isNotEmpty())
             selectContactPlaceholder.beVisibleIf(allContacts.isEmpty())
         }
 
-        setupFastscroller(allContacts)
+        setupFastscroller()
 
         // keypad phones: Save / Cancel are the green check and red cross on the right instead of buttons at the bottom
         // of a long list (Back cancels too); picking a single contact needs no Save
@@ -153,28 +149,8 @@ class SelectContactsDialog(
         ensureBackgroundThread { callback(added, removed) }
     }
 
-    private fun setupFastscroller(allContacts: ArrayList<Contact>) {
-        // the letter bar only works by touch
+    private fun setupFastscroller() {
         binding.letterFastscroller.beGone()
         binding.letterFastscrollerThumb.beGone()
-        val adjustedPrimaryColor = activity.getProperPrimaryColor()
-        binding.apply {
-            letterFastscroller.textColor = root.context.getProperTextColor().getColorStateList()
-            letterFastscroller.pressedTextColor = adjustedPrimaryColor
-            letterFastscrollerThumb.fontSize = root.context.getTextSize()
-            letterFastscrollerThumb.textColor = adjustedPrimaryColor.getContrastColor()
-            letterFastscrollerThumb.thumbColor = adjustedPrimaryColor.getColorStateList()
-            letterFastscrollerThumb.setupWithFastScroller(letterFastscroller)
-        }
-
-        binding.letterFastscroller.setupWithRecyclerView(binding.selectContactList, { position ->
-            try {
-                val name = allContacts[position].getNameToDisplay()
-                val character = if (name.isNotEmpty()) name.substring(0, 1) else ""
-                FastScrollItemIndicator.Text(character.normalizeString().uppercase(Locale.getDefault()))
-            } catch (e: Exception) {
-                FastScrollItemIndicator.Text("")
-            }
-        })
     }
 }
