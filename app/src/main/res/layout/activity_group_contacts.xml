@@ -13,10 +13,10 @@
         <com.google.android.material.appbar.MaterialToolbar
             android:id="@+id/group_contacts_toolbar"
             android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
+            android:layout_height="@dimen/dpad_toolbar_height"
             android:background="@color/color_primary"
             app:menu="@menu/menu_group"
-            app:titleTextAppearance="@style/AppTheme.ActionBar.TitleTextStyle" />
+            app:titleTextAppearance="@style/DpadTopBarTitle" />
 
     </org.fossify.commons.views.MyAppBarLayout>
 
@@ -71,7 +71,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:layoutAnimation="@anim/layout_animation"
                     android:scrollbars="none"
                     app:layoutManager="org.fossify.commons.views.MyLinearLayoutManager" />
 

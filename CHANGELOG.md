@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-12-30
+- Unified compact Shomer light/dark/system cards, labels, title bars, picker rows and soft keys.
+- Prewarm a complete snapshot-bound search index after the first list; reuse normalized fields and T9 keys across queries and Favorites.
+- Eliminate duplicate provider reads when opening an already-verified contact, redundant detail rebuilds, full-size row-photo loads and bitmap initials.
+- Preserve the existing provider identity, permission, contact write, backup and private-store protections.
+
 ## [1.0.2] - 2026-12-03
 ### Changed
 - Shomer copy for the TCL Flip 2: package name `com.shomer.contacts`, Shomer colors with a blue accent and a bolder

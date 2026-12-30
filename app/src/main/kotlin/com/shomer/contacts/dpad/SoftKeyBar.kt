@@ -73,16 +73,17 @@ private fun softKeyBar(activity: Activity, left: String, right: String): View {
         this.text = text
         this.gravity = gravity or Gravity.CENTER_VERTICAL
         setTextColor(activity.shomerLook().barText)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         paint.isFakeBoldText = true
         isSingleLine = true
     }
     return LinearLayout(activity).apply {
         id = R.id.dpad_softkey_bar
         orientation = LinearLayout.HORIZONTAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
         setBackgroundColor(activity.shomerLook().bar)
         setPadding((8 * dp).toInt(), (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt())
-        minimumHeight = (20 * dp).toInt()
+        minimumHeight = (32 * dp).toInt()
         isFocusable = false
         addView(label(left, Gravity.START, R.id.dpad_softkey_left), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         addView(label(right, Gravity.END, R.id.dpad_softkey_right), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))

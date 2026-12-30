@@ -1,6 +1,5 @@
 package com.shomer.contacts.adapters
 
-import android.graphics.drawable.BitmapDrawable
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
@@ -14,7 +13,6 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.signature.ObjectKey
 import org.fossify.commons.extensions.*
-import org.fossify.commons.helpers.SimpleContactsHelper
 import org.fossify.commons.models.contacts.Contact
 import org.fossify.commons.views.MyAppCompatCheckbox
 import org.fossify.commons.views.MyRecyclerView
@@ -26,6 +24,8 @@ import com.shomer.contacts.extensions.config
 
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.theme.shomerLook
+import com.shomer.contacts.theme.applyShomerCard
+import com.shomer.contacts.theme.ShomerInitial
 import com.shomer.contacts.helpers.ContactSelection
 
 class SelectContactsAdapter(
@@ -80,6 +80,7 @@ class SelectContactsAdapter(
                 // keypad phones: the row is the one D-pad stop, OK toggles its checkbox
                 contactCheckbox.isFocusable = false
                 contactCheckbox.isClickable = false
+                root.applyShomerCard()
                 root.applyDpadFocusHighlight()
                 contactCheckbox.setColors(root.context.getProperTextColor(), root.context.getProperPrimaryColor(), root.context.getProperBackgroundColor())
                 val textColor = root.context.getProperTextColor()
@@ -94,7 +95,7 @@ class SelectContactsAdapter(
                 }
 
                 contactName.setTextColor(textColor)
-                contactName.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                contactName.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize*0.94f)
 
                 contactNumber?.apply {
                     val phoneNumberToUse = if (textToHighlight.isEmpty()) {
@@ -105,8 +106,8 @@ class SelectContactsAdapter(
 
                     val numberText = phoneNumberToUse?.value ?: ""
                     text = if (textToHighlight.isEmpty()) numberText else numberText.highlightTextPart(textToHighlight, adjustedPrimaryColor, false, true)
-                    setTextColor(textColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                    setTextColor(activity.shomerLook().dim)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize*0.81f)
                 }
 
                 root.setOnClickListener {
@@ -127,19 +128,22 @@ class SelectContactsAdapter(
                         else -> contact.firstName
                     }
 
-                    val placeholderImage = BitmapDrawable(root.resources, SimpleContactsHelper(root.context).getContactLetterIcon(avatarName))
+                    val placeholderImage = ShomerInitial(root.context, avatarName)
 
                     if (contact.photoUri.isEmpty() && contact.photo == null) {
+                        Glide.with(activity).clear(contactTmb)
                         contactTmb.setImageDrawable(placeholderImage)
                     } else {
                         val options = RequestOptions()
                             .signature(ObjectKey(contact.getSignatureKey()))
-                            .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                            .diskCacheStrategy(if(contact.isPrivate()) DiskCacheStrategy.NONE else DiskCacheStrategy.RESOURCE)
+                            .skipMemoryCache(contact.isPrivate())
+                            .placeholder(placeholderImage)
                             .error(placeholderImage)
                             .centerCrop()
 
                         val itemToLoad: Any? = if (contact.photoUri.isNotEmpty()) {
-                            contact.photoUri
+                            contact.thumbnailUri.ifEmpty { contact.photoUri }
                         } else {
                             contact.photo
                         }

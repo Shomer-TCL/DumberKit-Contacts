@@ -12,7 +12,9 @@
         <item name="android:paddingBottom">@dimen/dpad_settings_row_padding</item>
         <item name="android:minHeight">@dimen/dpad_settings_row_height</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:background">@drawable/ripple_background</item>
+        <item name="android:background">@drawable/shomer_card</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
     </style>
 
     <style name="SettingsHolderTextViewStyle">
@@ -22,7 +24,9 @@
         <item name="android:paddingBottom">@dimen/dpad_settings_row_padding</item>
         <item name="android:minHeight">@dimen/dpad_settings_row_height</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:background">@drawable/ripple_background</item>
+        <item name="android:background">@drawable/shomer_card</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
     </style>
 
     <style name="SettingsHolderTextViewOneLinerStyle" parent="@style/SettingsHolderTextViewStyle">
@@ -30,7 +34,9 @@
         <item name="android:paddingBottom">@dimen/dpad_settings_row_padding</item>
         <item name="android:paddingEnd">@dimen/settings_label_start_margin</item>
         <item name="android:paddingStart">@dimen/settings_label_start_margin</item>
-        <item name="android:background">@drawable/ripple_background</item>
+        <item name="android:background">@drawable/shomer_card</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
     </style>
 
     <style name="MaterialSectionLabelStyle">

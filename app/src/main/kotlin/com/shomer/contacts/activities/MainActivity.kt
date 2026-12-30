@@ -47,6 +47,9 @@ import org.fossify.commons.models.Release
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.BuildConfig
 import com.shomer.contacts.R
+import com.shomer.contacts.theme.shomerLook
+import com.shomer.contacts.theme.prepareShomerTab
+import com.shomer.contacts.theme.paintShomerTab
 import com.shomer.contacts.dpad.isMenuKey
 import com.shomer.contacts.dpad.ReleaseKeyPress
 import com.shomer.contacts.dpad.isOk
@@ -609,7 +612,7 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
     private fun updateToolbarColors() {
         val textColor = getProperTextColor()
-        val barColor = getProperBackgroundColor()
+        val barColor = shomerLook().bar
         binding.mainTopBar.setBackgroundColor(barColor)
         binding.mainTitle.setTextColor(textColor)
         binding.mainSearchInput.setTextColor(textColor)
@@ -1106,56 +1109,17 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
     private fun setupTabColors() {
         val activeView = binding.mainTabsHolder.getTabAt(binding.viewPager.currentItem)?.customView
-        updateBottomTabItemColors(activeView, true, getSelectedTabDrawableIds()[binding.viewPager.currentItem])
+        paintShomerTab(activeView, true)
 
         getInactiveTabIndexes(binding.viewPager.currentItem).forEach { index ->
             val inactiveView = binding.mainTabsHolder.getTabAt(index)?.customView
-            updateBottomTabItemColors(inactiveView, false, getDeselectedTabDrawableIds()[index])
+            paintShomerTab(inactiveView, false)
         }
 
-        val bottomBarColor = getBottomNavigationBackgroundColor()
-        binding.mainTabsHolder.setBackgroundColor(bottomBarColor)
+        binding.mainTabsHolder.setBackgroundColor(shomerLook().bar)
     }
 
     private fun getInactiveTabIndexes(activeIndex: Int) = (0 until binding.mainTabsHolder.tabCount).filter { it != activeIndex }
-
-    private fun getSelectedTabDrawableIds(): ArrayList<Int> {
-        val showTabs = config.showTabs
-        val icons = ArrayList<Int>()
-
-        if (showTabs and TAB_CONTACTS != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_person_vector)
-        }
-
-        if (showTabs and TAB_FAVORITES != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_star_vector)
-        }
-
-        if (showTabs and TAB_GROUPS != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_people_vector)
-        }
-
-        return icons
-    }
-
-    private fun getDeselectedTabDrawableIds(): ArrayList<Int> {
-        val showTabs = config.showTabs
-        val icons = ArrayList<Int>()
-
-        if (showTabs and TAB_CONTACTS != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_person_outline_vector)
-        }
-
-        if (showTabs and TAB_FAVORITES != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_star_outline_vector)
-        }
-
-        if (showTabs and TAB_GROUPS != 0) {
-            icons.add(org.fossify.commons.R.drawable.ic_people_outline_vector)
-        }
-
-        return icons
-    }
 
     private fun initFragments() {
         if(fragmentsInitialized || isFinishing || isDestroyed) return
@@ -1227,19 +1191,8 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
                     customView?.let {
                         BottomTablayoutItemBinding.bind(it)
                     }?.apply {
-                        tabItemIcon.setImageDrawable(getTabIcon(index))
-                        tabItemLabel.text = getTabLabel(index)
+                        prepareShomerTab(getTabLabel(index))
                         AutofitHelper.create(tabItemLabel)
-
-                        // icons only, to leave more room for contacts on small screens
-                        tabItemLabel.beGone()
-                        tabItemIcon.contentDescription = getTabLabel(index)
-                        val iconSize = resources.getDimensionPixelSize(R.dimen.dpad_tab_icon_size)
-                        tabItemIcon.layoutParams = tabItemIcon.layoutParams.apply {
-                            width = iconSize
-                            height = iconSize
-                        }
-                        (tabItemHolder.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = 0
                         binding.mainTabsHolder.addTab(this@tab)
                         // tabs switch with left/right, they are never a D-pad stop themselves
                         view.isFocusable = false
@@ -1251,14 +1204,14 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
 
         binding.mainTabsHolder.onTabSelectionChanged(
             tabUnselectedAction = {
-                updateBottomTabItemColors(it.customView, false, getDeselectedTabDrawableIds()[it.position])
+                paintShomerTab(it.customView, false)
             },
             tabSelectedAction = {
                 binding.viewPager.currentItem = it.position
                 if (isSearchOpen) {
                     getCurrentFragment()?.onSearchQueryChanged(getCurrentQuery())
                 }
-                updateBottomTabItemColors(it.customView, true, getSelectedTabDrawableIds()[it.position])
+                paintShomerTab(it.customView, true)
             }
         )
 
@@ -1390,9 +1343,10 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         }
         // A complete search must see every provider and private field. Resting lists use the
         // small RAM snapshot; fresh visits never display stale disk copies of the phonebook.
-        val warm=if(!full) lists.warm(policy) else null
+        val warm=lists.warm(policy,full)
         if(warm!=null) {
             android.util.Log.d("ContactListTiming","warm=true")
+            if(full && warm.full) android.util.Log.d("ContactListTiming","search_index_warm=true")
             done(warm)
         } else lists.read(policy,full,::done)
     }
@@ -1405,6 +1359,12 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         if(config.lastUsedContactSource.isEmpty()) config.lastUsedContactSource=snapshot.suggestedSource
         val selected=getCurrentFragment()
         selected?.publishPrepared(snapshot)
+        // Let the first rows draw; then prepare all searchable fields and their
+        // keys while the user navigates. The lightweight list remains usable.
+        if(!snapshot.full && snapshot.rows.size<=5000) listHandler.postDelayed({
+            if(resumedList && currentPreview===snapshot && currentListUsable() && !requestFull && !isSearchOpen)
+                lists.prewarm(snapshot.policy)
+        },450L)
         // First usable selected rows precede preparation of hidden sibling views. Their data
         // signatures and group counts are already computed off-main.
         binding.root.post {
@@ -1484,8 +1444,25 @@ class MainActivity : SimpleActivity(), RefreshContactsListener, ShomerRecolored,
         }) { resolvingAction=false; toast(R.string.contacts_loading_preview) }
     }
 
+    /** The list's action gate has already resolved the exact real contact. Transfer that
+     * one fresh result to the internal viewer instead of immediately querying it again. */
+    internal fun openVerifiedView(contact: Contact) {
+        val snapshot=currentPreview ?: return
+        if(!currentListUsable()) return
+        hideKeyboard()
+        Intent(this, ViewContactActivity::class.java).apply {
+            putExtra(CONTACT_ID, contact.id)
+            putExtra(IS_PRIVATE, contact.isPrivate())
+            putExtra(ViewContactActivity.VERIFIED_DETAIL_TOKEN, lists.offerVerifiedDetail(contact,snapshot))
+            startActivity(this)
+        }
+    }
+
     override fun contactClicked(contact: Contact) {
-        withCurrentContacts(listOf(contact)) { handleGenericContactClick(it.single()) }
+        withCurrentContacts(listOf(contact)) {
+            val fresh=it.single()
+            if(config.onContactClick==ON_CLICK_VIEW_CONTACT) openVerifiedView(fresh) else handleGenericContactClick(fresh)
+        }
     }
 
     private fun getAllFragments() = arrayListOf<MyViewPagerFragment<*>?>(

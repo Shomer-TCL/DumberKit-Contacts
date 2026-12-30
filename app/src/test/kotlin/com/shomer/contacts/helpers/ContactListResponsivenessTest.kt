@@ -51,6 +51,18 @@ class ContactListResponsivenessTest {
         assertNull(cache.get(9,p,52))
     }
 
+    @Test fun activeCompleteIndexStillRequiresExactGenerationAndPolicyAfterWarmExpiry() {
+        val cache=WarmListState<String>()
+        val p=policy()
+        cache.store(7,p,10,"indexed")
+        assertEquals("indexed",cache.get(7,p,500_000,active=true))
+        assertNull(cache.get(8,p,500_000,active=true))
+        cache.store(8,p,10,"indexed")
+        assertNull(cache.get(8,p.copy(read=false),500_000,active=true))
+        cache.store(8,p,10,"indexed")
+        assertNull(cache.get(8,p,500_000,active=false))
+    }
+
     @Test fun exactSourceIdentityDoesNotTreatSameAccountNameAsSameAccount() {
         val sources=setOf(":","Account:org.example.first","Phone:Local Phone Account")
         assertTrue(FastListReader.exactSourceAllowed(EditorAccount(null,null),sources,emptySet()))

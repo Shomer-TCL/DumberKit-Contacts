@@ -98,7 +98,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 profileIconClick = {
                     val contact=it as Contact
                     val owner=activity
-                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.viewContact(rows.single()) }
+                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.openVerifiedView(rows.single()) }
                     else owner?.viewContact(contact)
                 }
             ).apply {
@@ -113,9 +113,7 @@ class FavoritesFragment(context: Context, attributeSet: AttributeSet) : MyViewPa
                 }
             }
 
-            if (context.areSystemAnimationsEnabled) {
-                innerBinding.fragmentList.scheduleLayoutAnimation()
-            }
+            // The keypad list is ready as soon as its rows bind; no entrance animation.
         } else {
             currAdapter.apply {
                 startNameWithSurname = context.config.startNameWithSurname

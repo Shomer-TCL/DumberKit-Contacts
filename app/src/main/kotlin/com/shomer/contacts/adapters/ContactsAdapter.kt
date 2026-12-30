@@ -44,6 +44,8 @@ import com.shomer.contacts.activities.ViewContactActivity
 import com.shomer.contacts.dialogs.CreateNewGroupDialog
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.theme.shomerLook
+import com.shomer.contacts.theme.applyShomerCard
+import com.shomer.contacts.theme.ShomerInitial
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.extensions.editContact
 import com.shomer.contacts.extensions.shareContacts
@@ -189,7 +191,7 @@ class ContactsAdapter(
             }
 
             else -> {
-                if (showPhoneNumbers) org.fossify.commons.R.layout.item_contact_with_number else org.fossify.commons.R.layout.item_contact_without_number
+                if (showPhoneNumbers) R.layout.shomer_item_contact_with_number else R.layout.shomer_item_contact_without_number
             }
         }
 
@@ -284,7 +286,7 @@ class ContactsAdapter(
         preparedRows.invalidate()
         val ownershipChanged = activity is MainActivity &&
             (newItems.size != contactItems.size || newItems.indices.any { newItems[it] !== contactItems[it] })
-        if (ownershipChanged || newItems.hashCode() != contactItems.hashCode()) {
+        if (ownershipChanged || activity !is MainActivity && newItems.hashCode() != contactItems.hashCode()) {
             finishActMode()
             contactKeys.clear()
             contactItems = newItems.toMutableList()
@@ -584,7 +586,7 @@ class ContactsAdapter(
 
     private fun setupView(view: View, contact: Contact, holder: ViewHolder) {
         view.apply {
-            setupViewBackground(activity)
+            if (viewType == VIEW_TYPE_GRID) setupViewBackground(activity) else applyShomerCard()
             applyDpadFocusHighlight()
             findViewById<ConstraintLayout>(org.fossify.commons.R.id.item_contact_frame)?.isSelected = selectedKeys.contains(selectionKey(contact))
             val fullName = contact.getNameToDisplay()
@@ -600,7 +602,7 @@ class ContactsAdapter(
 
             findViewById<TextView>(org.fossify.commons.R.id.item_contact_name).apply {
                 setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.94f)
             }
 
             if (findViewById<TextView>(org.fossify.commons.R.id.item_contact_number) != null) {
@@ -617,13 +619,17 @@ class ContactsAdapter(
                 }
                 findViewById<TextView>(org.fossify.commons.R.id.item_contact_number).apply {
                     text = if (textToHighlight.isEmpty()) numberText else numberText.highlightTextPart(textToHighlight, activity.shomerLook().match, false, true)
-                    setTextColor(textColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                    setTextColor(activity.shomerLook().dim)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.81f)
                 }
             }
 
             findViewById<ImageView>(org.fossify.commons.R.id.item_contact_image).apply {
                 beVisibleIf(showContactThumbnails)
+                if (!showContactThumbnails) {
+                    Glide.with(activity).clear(this)
+                    setImageDrawable(null)
+                }
                 if (profileIconClick != null && viewType != VIEW_TYPE_GRID) {
                     setBackgroundResource(R.drawable.selector_clickable_circle)
                     setOnClickListener {
@@ -641,8 +647,7 @@ class ContactsAdapter(
             }
 
             if (showContactThumbnails) {
-                val placeholderImage =
-                    SimpleContactsHelper(context).getContactLetterIcon(fullName).toDrawable(resources)
+                val placeholderImage = ShomerInitial(context, fullName)
                 if (contact.photoUri.isEmpty() && contact.photo == null) {
                     val image=findViewById<ImageView>(org.fossify.commons.R.id.item_contact_image)
                     Glide.with(activity).clear(image)
@@ -663,10 +668,11 @@ class ContactsAdapter(
                         .signature(ObjectKey(contact.getSignatureKey()))
                         .diskCacheStrategy(if(contact.isPrivate()) DiskCacheStrategy.NONE else DiskCacheStrategy.RESOURCE)
                         .skipMemoryCache(contact.isPrivate())
+                        .placeholder(placeholderImage)
                         .error(placeholderImage)
                         .centerCrop()
 
-                    val itemToLoad: Any? = contact.photoUri.ifEmpty { contact.photo }
+                    val itemToLoad: Any? = contact.thumbnailUri.ifEmpty { contact.photoUri }.ifEmpty { contact.photo }
 
                     Glide.with(activity)
                         .load(itemToLoad)

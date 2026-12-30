@@ -4,7 +4,9 @@
     android:id="@+id/group_frame"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:background="@drawable/shomer_card"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginBottom="2dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="@drawable/selector">
@@ -13,7 +15,7 @@
         android:id="@+id/group_holder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="@dimen/min_row_height"
+        android:minHeight="44dp"
         android:paddingStart="@dimen/normal_margin"
         android:paddingTop="@dimen/medium_margin"
         android:paddingEnd="@dimen/activity_margin"
@@ -39,7 +41,8 @@
             android:maxLines="1"
             android:paddingStart="@dimen/medium_margin"
             android:paddingEnd="@dimen/activity_margin"
-            android:textSize="@dimen/big_text_size"
+            android:textSize="15sp"
+            android:fontFamily="sans-serif-medium"
             tools:text="Family" />
 
     </RelativeLayout>

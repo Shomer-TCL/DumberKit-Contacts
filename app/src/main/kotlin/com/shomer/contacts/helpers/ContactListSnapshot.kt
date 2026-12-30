@@ -63,13 +63,20 @@ internal data class ListPreview(
     val favoritesSignature: List<Int>,
     val suggestedSource: String,
 ) {
-    /** Bound retained memory, not how many contacts can actually be displayed. */
+    val searchIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ContactSearchIndex(rows) { ListOrdering.name(it, policy.surnameFirst) }
+    }
+
+    /** Bound retained memory, including the full search fields and their prepared keys. */
     fun retainable(): Boolean = rows.size <= 5000 && groups.size <= 1500 && sources.size <= 500 &&
         rows.sumOf { row ->
         row.firstName.length.toLong() + row.middleName.length + row.surname.length + row.prefix.length + row.suffix.length +
             row.nickname.length + row.photoUri.length + row.thumbnailUri.length + row.source.length +
             row.phoneNumbers.sumOf { it.value.length.toLong() + it.normalizedNumber.length + it.label.length } +
             row.emails.sumOf { it.value.length.toLong() + it.label.length } +
+            row.addresses.sumOf { it.value.length.toLong() * 2 } +
+            row.IMs.sumOf { it.value.length.toLong() } + row.notes.length.toLong() * 2 +
+            row.websites.sumOf { it.length.toLong() } +
             row.groups.sumOf { it.title.length.toLong() } + row.organization.company.length + row.organization.jobPosition.length
     } <= 1_500_000
 }
@@ -79,10 +86,10 @@ internal class WarmListState<T> {
     private data class Item<T>(val epoch: Long, val policy: ListPolicy, val storedAt: Long, val value: T)
     private var item: Item<T>? = null
     @Synchronized fun store(epoch: Long, policy: ListPolicy, now: Long, value: T) { item = Item(epoch,policy,now,value) }
-    @Synchronized fun get(epoch: Long, policy: ListPolicy, now: Long): T? {
+    @Synchronized fun get(epoch: Long, policy: ListPolicy, now: Long, active: Boolean = false): T? {
         val saved = item ?: return null
         return if (saved.epoch == epoch && saved.policy == policy && policy.unlocked &&
-            now >= saved.storedAt && now - saved.storedAt < 120_000L) saved.value else { item=null; null }
+            now >= saved.storedAt && (active || now - saved.storedAt < 120_000L)) saved.value else { item=null; null }
     }
     @Synchronized fun expire(epoch:Long,now:Long) {
         item?.let { if(it.epoch==epoch && now-it.storedAt>=120_000L) item=null }
@@ -171,6 +178,25 @@ internal class ContactListRepository(private val app: Application) {
     private val main=Handler(Looper.getMainLooper())
     private val epoch=AtomicLong()
     private val cache=WarmListState<ListPreview>()
+    private val completeCache=WarmListState<ListPreview>()
+    private data class DetailTicket(val token: Long, val epoch: Long, val policy: ListPolicy, val at: Long, val row: Contact)
+    private var detailTicket: DetailTicket? = null
+    private var detailSequence = 0L
+
+    fun offerVerifiedDetail(row: Contact, snapshot: ListPreview): Long {
+        val ticket=DetailTicket(++detailSequence,snapshot.epoch,snapshot.policy,SystemClock.elapsedRealtime(),row)
+        detailTicket=ticket
+        main.postDelayed({ if(detailTicket===ticket) detailTicket=null }, 1500L)
+        return ticket.token
+    }
+    fun takeVerifiedDetail(token: Long, raw: Int, privateStore: Boolean): Contact? {
+        val ticket=detailTicket ?: return null
+        if(ticket.token!=token) return null
+        detailTicket=null
+        val age=SystemClock.elapsedRealtime()-ticket.at
+        return ticket.row.takeIf { ticket.epoch==epoch.get() && ticket.policy==ListPolicy.capture(app) &&
+            age in 0L..1500L && it.id==raw && it.isPrivate()==privateStore }
+    }
     private val reader=Executors.newSingleThreadExecutor()
     // Only the latest waiting screen is kept; do not queue private snapshots for abandoned activities.
     private var reading=false
@@ -210,9 +236,19 @@ internal class ContactListRepository(private val app: Application) {
         java.util.concurrent.ArrayBlockingQueue(6),java.util.concurrent.ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
     fun generation()=epoch.get()
     fun subscribe(callback:(Boolean)->Unit) { dirtyCallbacks.add(callback) }
-    fun unsubscribe(callback:(Boolean)->Unit) { dirtyCallbacks.remove(callback) }
+    fun unsubscribe(callback:(Boolean)->Unit) {
+        dirtyCallbacks.remove(callback)
+        // Complete search keys can remain while a list screen exists, but not
+        // indefinitely after the last list is closed.
+        if (dirtyCallbacks.isEmpty()) {
+            val token=epoch.get()
+            completeCache.expire(token,SystemClock.elapsedRealtime())
+            main.postDelayed({ if(dirtyCallbacks.isEmpty()) completeCache.expire(token,SystemClock.elapsedRealtime()) },120_000L)
+        }
+    }
     fun invalidate(notify:Boolean=true,hard:Boolean=false) {
-        epoch.incrementAndGet(); cache.clear()
+        epoch.incrementAndGet(); cache.clear(); completeCache.clear()
+        main.post { if(detailTicket?.epoch!=epoch.get()) detailTicket=null }
         if(notify) main.post { dirtyCallbacks.toList().forEach { it(hard) } }
     }
     fun runAction(work:()->Unit):Boolean = try { actionPool.execute { work() }; true } catch(_:java.util.concurrent.RejectedExecutionException) { false }
@@ -238,11 +274,16 @@ internal class ContactListRepository(private val app: Application) {
             }
         } catch(_:java.util.concurrent.RejectedExecutionException) { /* Initials remain visible; no thumbnail queue growth. */ }
     }
-    fun trim() { cache.clear(); eligible.clear() }
+    fun trim() { cache.clear(); completeCache.clear(); eligible.clear(); detailTicket=null }
     private fun hold(snapshot:ListPreview) {
-        cache.store(snapshot.epoch,snapshot.policy,SystemClock.elapsedRealtime(),snapshot)
+        val now=SystemClock.elapsedRealtime()
+        val selected=if(snapshot.full) completeCache else cache
+        selected.store(snapshot.epoch,snapshot.policy,now,snapshot)
         val token=snapshot.epoch
-        main.postDelayed({ cache.expire(token,SystemClock.elapsedRealtime()) },120_000L)
+        val isFull=snapshot.full
+        main.postDelayed({
+            if (!isFull || dirtyCallbacks.isEmpty()) selected.expire(token,SystemClock.elapsedRealtime())
+        },120_000L)
     }
     fun retainOnLeave(snapshot:ListPreview?) {
         if(snapshot!=null && eligible.get()===snapshot && snapshot.epoch==epoch.get() &&
@@ -273,11 +314,29 @@ internal class ContactListRepository(private val app: Application) {
         }
     }
     private fun safeWarm(p:ListPolicy)=(!p.read || (observerSafe && p.accounts && accountSafe))
-    fun warm(p:ListPolicy):ListPreview? = if(safeWarm(p))
-        cache.get(epoch.get(),p,SystemClock.elapsedRealtime()) else null
+    fun warm(p:ListPolicy, full:Boolean=false):ListPreview? {
+        if(!safeWarm(p)) return null
+        val now=SystemClock.elapsedRealtime()
+        return completeCache.get(epoch.get(),p,now,dirtyCallbacks.isNotEmpty()) ?:
+            if(full) null else cache.get(epoch.get(),p,now)
+    }
+
+    /** Start the full search index behind the first visible list, without republishing its rows. */
+    fun prewarm(p:ListPolicy) {
+        if(!reading && safeWarm(p) && warm(p,true)==null) read(p,true) {
+            if(it!=null && warm(p,true)===it) android.util.Log.d("ContactListTiming","search_index_prewarmed=true")
+        }
+    }
 
     fun read(p:ListPolicy, full:Boolean=false, deliver:(ListPreview?)->Unit) {
-        val work = {
+        val work = work@{
+            // A request queued while prewarming can consume that exact completed
+            // snapshot instead of issuing another provider scan.
+            warm(p,full)?.let {
+                if(full && it.full) android.util.Log.d("ContactListTiming","search_index_warm=true")
+                deliver(it)
+                return@work
+            }
             val token=epoch.get()
             reading=true
             val signal=android.os.CancellationSignal()
@@ -291,9 +350,9 @@ internal class ContactListRepository(private val app: Application) {
                         roomInstalled=true
                     }
                     check(token==epoch.get() && p.unlocked)
-                    FastListReader.read(app,p,token,full,signal)
+                    FastListReader.read(app,p,token,full,signal).also { if(full) it.searchIndex }
                 }.getOrNull()
-                val retain=result?.takeIf { !it.full }?.retainable()==true
+                val retain=result?.retainable()==true
                 main.post {
                     main.removeCallbacks(watchdog)
                     reading=false

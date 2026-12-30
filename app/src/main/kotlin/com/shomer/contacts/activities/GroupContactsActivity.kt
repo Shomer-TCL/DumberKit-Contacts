@@ -357,9 +357,7 @@ class GroupContactsActivity : SimpleActivity(), RemoveFromGroupListener, Refresh
                 binding.groupContactsList.adapter = this
             }
 
-            if (areSystemAnimationsEnabled) {
-                binding.groupContactsList.scheduleLayoutAnimation()
-            }
+            // Rows are ready immediately for keypad focus.
         } else {
             (currAdapter as ContactsAdapter).updateItems(contacts)
         }

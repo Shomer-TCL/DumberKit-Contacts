@@ -65,16 +65,14 @@ class ContactsFragment(context: Context, attributeSet: AttributeSet) : MyViewPag
                 profileIconClick = {
                     val contact=it as Contact
                     val owner=activity
-                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.viewContact(rows.single()) }
+                    if(owner is MainActivity) owner.withCurrentContacts(listOf(contact)) { rows -> owner.openVerifiedView(rows.single()) }
                     else owner?.viewContact(contact)
                 }
             ).apply {
                 innerBinding.fragmentList.adapter = this
             }
 
-            if (context.areSystemAnimationsEnabled) {
-                innerBinding.fragmentList.scheduleLayoutAnimation()
-            }
+            // The keypad list is ready as soon as its rows bind; no entrance animation.
         } else {
             (currAdapter as ContactsAdapter).apply {
                 startNameWithSurname = context.config.startNameWithSurname

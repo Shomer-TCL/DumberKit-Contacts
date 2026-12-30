@@ -3,7 +3,7 @@
     android:id="@+id/contact_event_holder"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:background="@drawable/shomer_card"
     android:paddingStart="@dimen/small_margin"
     android:paddingTop="@dimen/normal_margin"
     android:paddingEnd="@dimen/normal_margin"

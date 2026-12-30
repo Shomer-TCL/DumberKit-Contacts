@@ -22,7 +22,8 @@
             android:focusableInTouchMode="true"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackground"
+            android:background="@drawable/shomer_card"
+            android:layout_marginHorizontal="4dp"
             android:paddingTop="@dimen/medium_margin"
             android:paddingEnd="@dimen/activity_margin"
             android:paddingBottom="@dimen/medium_margin"
@@ -74,10 +75,10 @@
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/insert_edit_tabs_holder"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="@dimen/dpad_tabs_height"
             android:layout_alignParentBottom="true"
             app:tabIndicator="@null"
-            app:tabMinWidth="150dp"
+            app:tabMinWidth="0dp"
             app:tabRippleColor="@null" />
 
     </RelativeLayout>

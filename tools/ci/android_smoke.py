@@ -346,8 +346,19 @@ def import_vcard_and_find_it():
         screenshot("import-keypad-failure")
         raise
     shell("am", "force-stop", PACKAGE)
+    shell("logcat", "-c")
     launcher()
-    wait_until("imported contacts after process restart", shows_imported)
+    list_ui=wait_until("imported contacts after process restart", shows_imported)
+    tab_labels=[n.get("text") for n in resource(list_ui,"tab_item_label")]
+    assert {"Contacts","Favorites","Groups"}.issubset(set(tab_labels)), tab_labels
+    assert has_text(list_ui,"Menu") and has_text(list_ui,"Back"), "Shomer soft keys missing"
+    deadline=time.monotonic()+20
+    while time.monotonic()<deadline:
+        if "search_index_prewarmed=true" in shell("logcat","-d","-s","ContactListTiming:D"):
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError("Complete contact search index was not warmed after first rows")
     # The app itself must hold the numbers, not only the names: find one card by its second number.
     wanted = fixture_numbers(36)[1][1]
     for typed in range(1, len(wanted) + 1):
@@ -357,7 +368,8 @@ def import_vcard_and_find_it():
     wait_until("the one imported contact with the typed number", lambda ui: {
         match.group() for node in resource(ui, "item_contact_name")
         if (match := re.match(r"Aa[ab]\d+", node.get("text", "")))} == {"Aaa36"})
-    print("PASS: the Contacts list finds an imported contact by its number", flush=True)
+    assert "search_index_warm=true" in shell("logcat","-d","-s","ContactListTiming:D")
+    print("PASS: the Contacts list finds an imported contact by its number using its pre-warmed complete search index", flush=True)
     shell("am", "force-stop", PACKAGE)
     print(f"PASS: imported {IMPORT_COUNT} account-less contacts with the MediaTek local account row present; "
           "the Contacts list and Phone/PhoneLookup queries see them", flush=True)

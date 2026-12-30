@@ -38,11 +38,10 @@ import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.helpers.makeRoundAddButton
 import com.shomer.contacts.helpers.focusItem
 import com.shomer.contacts.helpers.PendingSearchFocus
-import com.shomer.contacts.helpers.toT9
+import com.shomer.contacts.helpers.ContactSearchIndex
 import com.shomer.contacts.interfaces.RefreshContactsListener
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Future
@@ -65,10 +64,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         private val searches = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
             ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
 
-        // T9 digits of each shown name and its words, worked out once instead of on every key; emptied on each load
-        private class T9Name(val full: String, val words: List<String>)
-        private val t9Names = ConcurrentHashMap<String, T9Name>()
-        private fun t9Name(name: String) = t9Names.getOrPut(name) { name.toT9().let { T9Name(it, it.split('0')) } }
+
     }
 
     fun whenSearchReady(action: () -> Unit): Boolean {
@@ -91,6 +87,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         super.onDetachedFromWindow()
     }
     private var contactsIgnoringSearch = listOf<Contact>()
+    private var localSearchIndex: ContactSearchIndex? = null
     private var groupsIgnoringSearch = listOf<Group>()
     private var listPlaceholderOverride: String? = null
     private lateinit var config: Config
@@ -267,6 +264,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
         presentedSnapshot=null
         allContacts=arrayListOf()
         contactsIgnoringSearch=emptyList()
+        localSearchIndex=null
         groupsIgnoringSearch=emptyList()
         (innerBinding.fragmentList.adapter as? ContactsAdapter)?.updateItems(emptyList())
         (innerBinding.fragmentList.adapter as? GroupsAdapter)?.updateItems(arrayListOf())
@@ -302,7 +300,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
             is ContactsFragment -> setupContactsAdapter(contacts, activeSearch == null, prepared)
         }
         contactsIgnoringSearch = contacts
-        t9Names.clear()
+        localSearchIndex = null
         activeSearch?.let(::applySearch)
     }
 
@@ -344,9 +342,7 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
                 innerBinding.fragmentList.adapter = this
             }
 
-            if (context.areSystemAnimationsEnabled) {
-                innerBinding.fragmentList.scheduleLayoutAnimation()
-            }
+            // The keypad list is ready as soon as its rows bind; no entrance animation.
         } else {
             (currAdapter as GroupsAdapter).apply {
                 showContactThumbnails = owner.config.showContactThumbnails
@@ -419,47 +415,21 @@ abstract class MyViewPagerFragment<Binding : MyViewPagerFragment.InnerBinding>(c
             val generation = searchVersion
             searchPending = true
             val snapshot = contactsIgnoringSearch
+            val preparedSnapshot = presentedSnapshot
+            val localIndex = localSearchIndex
             innerBinding.fragmentPlaceholder.text = owner.getString(R.string.contacts_searching)
             showSearchResults(false) // Don't offer stale rows under a new query.
             searches.purge()
             try {
                 searchTask = searches.submit {
-                    val shouldNormalize = fixedText.normalizeString() == fixedText
-                    val phoneQuery = ContactsListState.phoneQuery(fixedText)?.normalizePhoneNumber()?.takeIf { it.isNotEmpty() }
-                    val t9Query = ContactsListState.t9Digits(fixedText)
-                    val preferred = ArrayList<Contact>()
-                    val other = ArrayList<Contact>()
-                    for (it in snapshot) {
-                        if (Thread.currentThread().isInterrupted) return@submit
-                        val name = it.getNameToDisplay()
-                        val properName = getProperText(name, shouldNormalize)
-                        val directMatch = name.contains(fixedText, true)
-                        val t9 = if (t9Query != null) t9Name(name) else null
-                        val t9Prefix = t9Query != null && t9 != null && t9.full.startsWith(t9Query)
-                        val t9Match = t9Prefix || t9Query != null && t9 != null && t9.words.any { it.startsWith(t9Query) }
-                        val matches = properName.contains(fixedText, true) || t9Match ||
-                            getProperText(it.nickname, shouldNormalize).contains(fixedText, true) ||
-                            (phoneQuery != null && it.phoneNumbers.any { it.normalizedNumber.contains(phoneQuery, true) }) ||
-                            it.emails.any { it.value.contains(fixedText, true) } ||
-                            it.addresses.any { getProperText(it.value, shouldNormalize).contains(fixedText, true) } ||
-                            it.IMs.any { it.value.contains(fixedText, true) } ||
-                            getProperText(it.notes, shouldNormalize).contains(fixedText, true) ||
-                            getProperText(it.organization.company, shouldNormalize).contains(fixedText, true) ||
-                            getProperText(it.organization.jobPosition, shouldNormalize).contains(fixedText, true) ||
-                            it.websites.any { it.contains(fixedText, true) }
-                        if (matches) {
-                            val priority = properName.startsWith(fixedText, true) || directMatch ||
-                                t9Prefix || t9Query == null && t9Name(name).full.startsWith(fixedText)
-                            (if (priority) preferred else other).add(it)
-                        }
-                    }
-                    preferred.addAll(other)
-                    val filtered = preferred
+                    val index = preparedSnapshot?.searchIndex ?: localIndex ?: ContactSearchIndex(snapshot) { it.getNameToDisplay() }
+                    val filtered = index.find(snapshot, fixedText) { Thread.currentThread().isInterrupted } ?: return@submit
 
                     owner.runOnUiThread {
                         if (generation != searchVersion || owner.isDestroyed || owner.isFinishing ||
                             activity !== owner || innerBinding.fragmentList.adapter !== adapter ||
                             listState.query != fixedText || !isAttachedToWindow) return@runOnUiThread
+                        if (preparedSnapshot == null) localSearchIndex = index
                         searchPending = false
                         val activate = searchFocus.take(fixedText)
                         if (filtered.isEmpty()) innerBinding.fragmentPlaceholder.text =

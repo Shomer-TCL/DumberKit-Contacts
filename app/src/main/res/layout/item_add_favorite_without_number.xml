@@ -4,7 +4,9 @@
     android:id="@+id/contact_frame"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:background="@drawable/shomer_card"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginBottom="2dp"
     android:clickable="true"
     android:focusable="true">
 
@@ -12,15 +14,15 @@
         android:id="@+id/contact_holder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="@dimen/min_row_height"
+        android:minHeight="44dp"
         android:paddingStart="@dimen/tiny_margin"
         android:paddingTop="@dimen/medium_margin"
         android:paddingBottom="@dimen/medium_margin">
 
         <ImageView
             android:id="@+id/contact_tmb"
-            android:layout_width="@dimen/normal_icon_size"
-            android:layout_height="@dimen/normal_icon_size"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_centerVertical="true"
             android:layout_marginStart="@dimen/small_margin"
             android:padding="@dimen/tiny_margin"
@@ -38,7 +40,8 @@
             android:maxLines="1"
             android:paddingStart="@dimen/medium_margin"
             android:paddingEnd="@dimen/activity_margin"
-            android:textSize="@dimen/big_text_size"
+            android:textSize="15sp"
+            android:fontFamily="sans-serif-medium"
             tools:text="John Doe" />
 
         <org.fossify.commons.views.MyAppCompatCheckbox

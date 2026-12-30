@@ -3,7 +3,9 @@
     android:id="@+id/item_checkbox_holder"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground">
+    android:background="@drawable/shomer_card"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginBottom="2dp">
 
     <org.fossify.commons.views.MyAppCompatCheckbox
         android:id="@+id/item_checkbox"

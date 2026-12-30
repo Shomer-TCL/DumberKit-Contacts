@@ -27,6 +27,7 @@ import com.shomer.contacts.dialogs.RenameGroupDialog
 import com.shomer.contacts.extensions.config
 import com.shomer.contacts.helpers.applyDpadFocusHighlight
 import com.shomer.contacts.theme.shomerLook
+import com.shomer.contacts.theme.applyShomerCard
 import com.shomer.contacts.helpers.ContactChangeBatch
 import com.shomer.contacts.helpers.GroupSelectionKeys
 import com.shomer.contacts.helpers.dpadPopupMenu
@@ -200,6 +201,7 @@ class GroupsAdapter(
     private fun setupView(view: View, group: Group) {
         ItemGroupBinding.bind(view).apply {
             groupFrame.isSelected = selectionKey(group)?.let(selectedKeys::contains) == true
+            root.applyShomerCard()
             root.applyDpadFocusHighlight()
             val titleWithCnt = "${group.title} (${group.contactsCount})"
             val groupTitle = if (textToHighlight.isEmpty()) {
@@ -210,7 +212,7 @@ class GroupsAdapter(
 
             groupName.apply {
                 setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize * 0.94f)
                 text = groupTitle
             }
 

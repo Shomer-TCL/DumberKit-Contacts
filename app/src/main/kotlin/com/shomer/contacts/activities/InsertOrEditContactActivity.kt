@@ -23,6 +23,9 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.contacts.Contact
 import com.shomer.contacts.R
+import com.shomer.contacts.theme.prepareShomerTab
+import com.shomer.contacts.theme.paintShomerTab
+import com.shomer.contacts.theme.shomerLook
 import com.shomer.contacts.adapters.ViewPagerAdapter
 import com.shomer.contacts.databinding.ActivityInsertEditContactBinding
 import com.shomer.contacts.dialogs.ChangeSortingDialog
@@ -352,8 +355,7 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
             val index = contactsFavoritesList.indexOf(tab)
             binding.insertEditTabsHolder.newTab().setCustomView(org.fossify.commons.R.layout.bottom_tablayout_item).apply tab@{
                 customView?.let { BottomTablayoutItemBinding.bind(it) }?.apply {
-                    tabItemIcon.setImageDrawable(getTabIcon(index))
-                    tabItemLabel.text = getTabLabel(index)
+                    prepareShomerTab(getTabLabel(index))
                     binding.insertEditTabsHolder.addTab(this@tab)
                 }
             }
@@ -361,12 +363,12 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
         binding.insertEditTabsHolder.onTabSelectionChanged(
             tabUnselectedAction = {
-                updateBottomTabItemColors(it.customView, false, getDeselectedTabDrawableIds()[it.position])
+                paintShomerTab(it.customView, false)
             },
             tabSelectedAction = {
                 binding.insertEditMenu.closeSearch()
                 binding.viewPager.currentItem = it.position
-                updateBottomTabItemColors(it.customView, true, getSelectedTabDrawableIds()[it.position])
+                paintShomerTab(it.customView, true)
             }
         )
 
@@ -390,15 +392,14 @@ class InsertOrEditContactActivity : SimpleActivity(), RefreshContactsListener {
 
     private fun setupTabColors() {
         val activeView = binding.insertEditTabsHolder.getTabAt(binding.viewPager.currentItem)?.customView
-        updateBottomTabItemColors(activeView, true, getSelectedTabDrawableIds()[binding.viewPager.currentItem])
+        paintShomerTab(activeView, true)
 
         getInactiveTabIndexes(binding.viewPager.currentItem).forEach { index ->
             val inactiveView = binding.insertEditTabsHolder.getTabAt(index)?.customView
-            updateBottomTabItemColors(inactiveView, false, getDeselectedTabDrawableIds()[index])
+            paintShomerTab(inactiveView, false)
         }
 
-        val bottomBarColor = getBottomNavigationBackgroundColor()
-        binding.insertEditTabsHolder.setBackgroundColor(bottomBarColor)
+        binding.insertEditTabsHolder.setBackgroundColor(shomerLook().bar)
     }
 
     private fun getInactiveTabIndexes(activeIndex: Int) = (0 until binding.insertEditTabsHolder.tabCount).filter { it != activeIndex }

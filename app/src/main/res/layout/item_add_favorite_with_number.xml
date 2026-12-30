@@ -4,7 +4,9 @@
     android:id="@+id/contact_frame"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:background="@drawable/shomer_card"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginBottom="2dp"
     android:clickable="true"
     android:focusable="true">
 
@@ -12,15 +14,15 @@
         android:id="@+id/contact_holder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="@dimen/min_row_height"
+        android:minHeight="44dp"
         android:paddingStart="@dimen/tiny_margin"
-        android:paddingTop="@dimen/normal_margin"
-        android:paddingBottom="@dimen/normal_margin">
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <ImageView
             android:id="@+id/contact_tmb"
-            android:layout_width="@dimen/normal_icon_size"
-            android:layout_height="@dimen/normal_icon_size"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_centerVertical="true"
             android:layout_marginStart="@dimen/small_margin"
             android:padding="@dimen/tiny_margin"
@@ -36,7 +38,8 @@
             android:maxLines="1"
             android:paddingStart="@dimen/medium_margin"
             android:paddingEnd="@dimen/activity_margin"
-            android:textSize="@dimen/bigger_text_size"
+            android:textSize="15sp"
+            android:fontFamily="sans-serif-medium"
             tools:text="John Doe" />
 
         <TextView
@@ -47,12 +50,11 @@
             android:layout_alignStart="@+id/contact_name"
             android:layout_toStartOf="@+id/contact_checkbox"
             android:layout_toEndOf="@+id/contact_tmb"
-            android:alpha="0.6"
             android:ellipsize="end"
             android:maxLines="1"
             android:paddingStart="@dimen/medium_margin"
             android:paddingEnd="@dimen/activity_margin"
-            android:textSize="@dimen/bigger_text_size"
+            android:textSize="13sp"
             tools:text="0123 456 789" />
 
         <org.fossify.commons.views.MyAppCompatCheckbox

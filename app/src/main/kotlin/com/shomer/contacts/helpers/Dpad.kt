@@ -250,7 +250,7 @@ fun BaseSimpleActivity.dpadCompactTopBar(appBar: MyAppBarLayout, scrollingView: 
         minimumHeight = 0
         setTitleTextAppearance(context, R.style.DpadTopBarTitle)
     }
-    updateTopBarColors(appBar, getColoredMaterialStatusBarColor())
+    updateTopBarColors(appBar, shomerLook().bar)
 }
 
 /**

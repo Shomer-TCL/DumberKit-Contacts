@@ -31,6 +31,7 @@ import org.fossify.commons.helpers.*
 import org.fossify.commons.models.PhoneNumber
 import org.fossify.commons.models.contacts.*
 import com.shomer.contacts.R
+import com.shomer.contacts.App
 import com.shomer.contacts.databinding.*
 import com.shomer.contacts.dialogs.ChooseSocialDialog
 import com.shomer.contacts.dialogs.ManageVisibleFieldsDialog
@@ -63,6 +64,7 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
     private val binding by viewBinding(ActivityViewContactBinding::inflate)
 
     companion object {
+        internal const val VERIFIED_DETAIL_TOKEN = "verified_detail_ticket"
         private const val ARROW_FOCUS_WINDOW_MS = 300L
         private const val DPAD_DIVIDER_TAG = "dpad_divider"
         private const val DPAD_DIVIDER_COLOR = 0x33808080
@@ -159,6 +161,17 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
         if (isDestroyed || isFinishing || deleteGate.active) return
         val request = loadGeneration.next()
         val requestIntent = intent
+        // Only the non-exported internal viewer can redeem the one-use RAM ticket.
+        if(!externalContactEntry && requestIntent.hasExtra(VERIFIED_DETAIL_TOKEN)) {
+            val token=requestIntent.getLongExtra(VERIFIED_DETAIL_TOKEN,0L)
+            requestIntent.removeExtra(VERIFIED_DETAIL_TOKEN)
+            val fresh=(application as App).contactLists.takeVerifiedDetail(token,
+                requestIntent.getIntExtra(CONTACT_ID,0),requestIntent.getBooleanExtra(IS_PRIVATE,false))
+            if(fresh!=null) {
+                acceptLoadedContact(fresh)
+                return
+            }
+        }
         ensureBackgroundThread {
             val loaded = runCatching {
                 val helper = ContactsHelper(this)
@@ -193,14 +206,22 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
                     if (!wasEditLaunched) toast(R.string.contact_unavailable)
                     finish()
                 } else {
-                    contact = loaded
-                    fullContact = loaded.copy()
-                    duplicateContacts = arrayListOf()
-                    duplicateInitialized = false
-                    gotContact()
+                    acceptLoadedContact(loaded)
                 }
             }
         }
+    }
+
+    private fun acceptLoadedContact(loaded: Contact) {
+        contact = loaded
+        fullContact = loaded.copy()
+        duplicateContacts = arrayListOf()
+        duplicateInitialized = false
+        contactSources = arrayListOf()
+        binding.contactSourcesHolder.removeAllViews()
+        binding.contactSourcesHolder.beGone()
+        binding.contactSourcesImage.beGone()
+        gotContact()
     }
 
     private fun gotContact() {
@@ -220,12 +241,12 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
             val options = RequestOptions()
                 .transform(FitCenter(), RoundedCorners(resources.getDimension(org.fossify.commons.R.dimen.normal_margin).toInt()))
 
-            Glide.with(this)
-                .load(contact!!.photo ?: currentContactPhotoPath)
-                .apply(options)
-                .into(binding.contactPhotoBig)
-
             binding.contactPhoto.setOnClickListener {
+                // Large preview is not part of first render.
+                Glide.with(this)
+                    .load(contact?.photo ?: currentContactPhotoPath)
+                    .apply(options)
+                    .into(binding.contactPhotoBig)
                 binding.contactPhotoBig.alpha = 0f
                 binding.contactPhotoBig.beVisible()
                 binding.contactPhotoBig.animate().alpha(1f).start()
@@ -506,17 +527,21 @@ open class ViewContactActivity : ContactActivity(), MessageKeyTarget {
             runOnUiThread {
                 if (contact !== displayedContact || isFinishing || isDestroyed) return@runOnUiThread
                 contactSources = sources
-                setupContactDetails()
+                setupContactSources()
+                updateTextColors(binding.contactSourcesHolder)
+                updateDpadViews()
             }
         }
 
-        if (!externalContactEntry) {
+        if (mergeDuplicate) {
             getDuplicateContacts(displayedContact, false) { duplicates ->
                 runOnUiThread {
                     if (contact !== displayedContact || isFinishing || isDestroyed) return@runOnUiThread
                     duplicateContacts = duplicates
                     duplicateInitialized = true
-                    setupContactDetails()
+                    // Empty matches are the common case: do not inflate every
+                    // detail row and restart focus for an identical list.
+                    if(duplicates.isNotEmpty()) setupContactDetails()
                 }
             }
         }
