@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   capture:
     runs-on: ubuntu-24.04
@@ -12,6 +13,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -21,29 +23,32 @@ jobs:
           for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do echo "$d" >> "$GITHUB_PATH"; done
           mkdir -p "$HOME/.android/avd"
           printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.gradle/wrapper/dists
-            ~/.gradle/caches/modules-2/files-2.1
-            ~/.gradle/caches/modules-2/metadata-*
-          key: shomer-contacts-measured-profile-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
-          restore-keys: |
-            shomer-deps-v2-${{ runner.os }}-${{ runner.arch }}-
-      - name: Create disposable non-debug profile capture APK
+      - name: Verify exact retained non-debug capture APK (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
-          bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossProfileCapture
-          shopt -s nullglob
-          apks=(app/build/outputs/apk/foss/profileCapture/*.apk)
-          (( ${#apks[@]} == 1 ))
-          echo "CONTACTS_PROFILE_CAPTURE_APK=${apks[0]}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          base=c5a1e645f26c94d541cfd810e87a3584c1cd4cd2
+          git merge-base --is-ancestor "$base" HEAD
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android-e2e.yml|tools/ci/profile_capture.py) ;;
+              *) echo "Unexpected changed APK input $path" >&2; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$base" HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53175395610" | jq -e --arg base "$base" '.head_sha==$base and .status=="completed" and .conclusion=="failure"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18416915460/zip" > "$RUNNER_TEMP/retained.zip"
+          echo '9690dce50d2f5e33a3dd0958a7d7f7c4ef34b579e68287ff4613a52af744e4ad  '"$RUNNER_TEMP/retained.zip" | sha256sum -c
           mkdir -p "$RUNNER_TEMP/contacts-profile"
-          sha256sum "${apks[0]}" > "$RUNNER_TEMP/contacts-profile/apk.sha256"
-          git rev-parse HEAD > "$RUNNER_TEMP/contacts-profile/source.sha"
-          cp "${apks[0]}" "$RUNNER_TEMP/contacts-profile/profile-capture-ONLY.apk"
-          test "$(apkanalyzer manifest debuggable "${apks[0]}")" = false
-          test "$(apkanalyzer manifest application-id "${apks[0]}")" = com.shomer.contacts
+          unzip -q "$RUNNER_TEMP/retained.zip" -d "$RUNNER_TEMP/contacts-profile"
+          cd "$RUNNER_TEMP/contacts-profile"
+          test "$(cat source.sha)" = "$base"
+          echo '121cdd0ff1cd2fe68fab4a0bb24960e8658522df158743cab8793ce3f309ba42  profile-capture-ONLY.apk' | sha256sum -c
+          test "$(apkanalyzer manifest debuggable profile-capture-ONLY.apk)" = false
+          test "$(apkanalyzer manifest application-id profile-capture-ONLY.apk)" = com.shomer.contacts
+          echo "CONTACTS_PROFILE_CAPTURE_APK=$RUNNER_TEMP/contacts-profile/profile-capture-ONLY.apk" >> "$GITHUB_ENV"
+          git_version="$GITHUB_SHA"
+          printf '%s\n' "$git_version" > capture-source.sha
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64

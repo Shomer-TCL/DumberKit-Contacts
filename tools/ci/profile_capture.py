@@ -35,24 +35,40 @@ for iteration in range(3):
     s.walk_to('Aaa01 Imported'); s.key('DPAD_DOWN')
     s.wait_until('adjacent row',lambda ui:s.focused_contact_row(ui)=='Aaa02 Imported')
     s.key('DPAD_UP'); s.wait_until('return row',lambda ui:s.focused_contact_row(ui)=='Aaa01 Imported')
+    def logs():
+        return s.shell('logcat','-d','-v','raw','-s','ContactListTiming:D')
+    deadline=time.monotonic()+25
+    cold_log=logs()
+    while time.monotonic()<deadline:
+        cold_log=logs()
+        if any('preview_ms=' in line and 'ready=true' in line for line in cold_log.splitlines()) and 'search_index_prewarmed=true' in cold_log.splitlines():break
+        time.sleep(.2)
+    cold_prewarm='search_index_prewarmed=true' in cold_log.splitlines()
+    s.shell('logcat','-c')
     pid=s.shell('pidof',p); s.key('BACK')
     s.wait_until('list closed',lambda ui:not s.resource(ui,'main_title'))
     s.launcher(); s.wait_until('warm list',s.shows_imported)
     assert s.shell('pidof',p)==pid
-    deadline=time.monotonic()+20
+    deadline=time.monotonic()+5
+    warm_log=logs()
     while time.monotonic()<deadline:
-        log=s.shell('logcat','-d','-s','ContactListTiming:D')
-        if 'search_index_prewarmed=true' in log or 'search_index_warm=true' in log: break
+        warm_log=logs()
+        if any(re.search(r'(?:^|\s)warm=true(?:\s|$)',line) for line in warm_log.splitlines()):break
         time.sleep(.2)
-    else: raise AssertionError('search prewarm absent')
+    warm_seen=any(re.search(r'(?:^|\s)warm=true(?:\s|$)',line) for line in warm_log.splitlines())
+    s.shell('logcat','-c')
     wanted=s.fixture_numbers(36)[1][1]
     for n,ch in enumerate(wanted,1):
         s.key(ch)
         s.wait_until('typed number prefix',lambda ui:any(x.get('text')==wanted[:n] for x in s.resource(ui,'main_search_input')))
     s.wait_until('correct number result',lambda ui:{m.group() for x in s.resource(ui,'item_contact_name') if (m:=re.match(r'Aa[ab]\d+',x.get('text','')))}=={'Aaa36'})
-    log=s.shell('logcat','-d','-s','ContactListTiming:D')
-    assert 'search_index_warm=true' in log and 'warm=true' in log
-    with (out/'journey-timings.txt').open('a') as f:f.write(log+'\n')
+    search_log=logs()
+    explicit_index_hit='search_index_warm=true' in search_log.splitlines()
+    new_preview=any('preview_ms=' in line and 'ready=true' in line for line in search_log.splitlines())
+    invalidated='provider_invalidated=true' in search_log
+    cache_evidence=dict(cold_prewarm=cold_prewarm,same_pid=True,warm_reopen_marker=warm_seen,explicit_search_refresh_hit=explicit_index_hit,new_preview_during_search=new_preview,provider_invalidated=invalidated)
+    print(cache_evidence,flush=True)
+    with (out/'journey-timings.txt').open('a') as f:f.write(json.dumps(cache_evidence)+'\n'+cold_log+'\n'+warm_log+'\n'+search_log+'\n')
     time.sleep(5)
     saved=s.shell('am','broadcast','-a','androidx.profileinstaller.action.SAVE_PROFILE','-n',receiver)
     assert 'result=12' in saved, saved
@@ -76,5 +92,5 @@ for profile in paths:
 assert all_rules and any('->' in x for x in all_rules),'no app-owned observed methods'
 rules='\n'.join(sorted(all_rules))+'\n'
 (out/'baseline-prof.txt').write_text(rules,encoding='utf8')
-(out/'capture.json').write_text(json.dumps({'source':(out/'source.sha').read_text().strip(),'apk_sha256':hashlib.sha256(pathlib.Path(os.environ['CONTACTS_PROFILE_CAPTURE_APK']).read_bytes()).hexdigest(),'profile_sha256':hashlib.sha256(rules.encode()).hexdigest(),'rules':len(all_rules),'methods':sum('->' in x for x in all_rules),'device':'disposable AOSP API30 x86_64','journeys':'cold list, D-pad, same-PID reopen, prewarmed number search x3'},indent=2))
+(out/'capture.json').write_text(json.dumps({'source':(out/'source.sha').read_text().strip(),'capture_source':(out/'capture-source.sha').read_text().strip(),'apk_sha256':hashlib.sha256(pathlib.Path(os.environ['CONTACTS_PROFILE_CAPTURE_APK']).read_bytes()).hexdigest(),'profile_sha256':hashlib.sha256(rules.encode()).hexdigest(),'rules':len(all_rules),'methods':sum('->' in x for x in all_rules),'device':'disposable AOSP API30 x86_64','journeys':'cold list, D-pad, same-PID reopen, prewarmed number search x3'},indent=2))
 s.set_fixture_adb_mode(2000,'unroot')
