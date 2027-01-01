@@ -45,6 +45,17 @@ for setting in window_animation_scale transition_animation_scale animator_durati
   adb shell settings put global "$setting" 0
 done
 
+if [[ -n ${CONTACTS_PROFILE_CAPTURE_APK:-} ]]; then
+  [[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
+  adb shell wm size 240x320
+  adb shell wm density 120
+  adb shell svc data disable
+  adb shell svc wifi disable
+  adb install -g "$CONTACTS_PROFILE_CAPTURE_APK"
+  python3 tools/ci/profile_capture.py
+  exit 0
+fi
+
 # Each selected group runs on a fresh emulator and uses the checked shared APKs.
 # Keep the earlier local/specialized invocation paths when no shared input is given.
 if [[ -n ${QA_INPUTS:-} ]]; then

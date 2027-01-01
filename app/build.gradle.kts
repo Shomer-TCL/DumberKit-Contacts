@@ -81,6 +81,14 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        // Disposable CI-only non-minified capture variant. Never distributed.
+        create("profileCapture") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     flavorDimensions.add("variants")
