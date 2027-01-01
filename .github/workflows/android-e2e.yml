@@ -3,6 +3,10 @@ name: Android end-to-end checks
 on:
   workflow_dispatch:
     inputs:
+      profile_benchmark:
+        description: 'Include exact optimized release and measured profile comparison with normal QA'
+        type: boolean
+        default: false
       copies_on_release:
         description: 'Only look for double screens on this published version (for example 0.1.3)'
         type: string
@@ -69,6 +73,7 @@ jobs:
           RESPONSIVENESS_REPAIR: ${{ inputs.repair_responsiveness_run }}
           PRIVACY_REPAIR: ${{ inputs.repair_privacy_run }}
           PICKER_REPAIR: ${{ inputs.repair_interrupted_picker_run }}
+          PROFILE_BENCH: ${{ inputs.profile_benchmark }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PYCODE'
@@ -79,6 +84,9 @@ jobs:
           requested = os.environ.get("RESPONSIVENESS_REPAIR", "")
           privacy = os.environ.get("PRIVACY_REPAIR", "")
           picker = os.environ.get("PICKER_REPAIR", "")
+          if os.environ["PROFILE_BENCH"] == "true":
+              assert not picker and not privacy and not requested and not repair
+              assert not os.environ["COPIES_VERSION"] and os.environ["EDIT_CHECK"] != "true"
           if picker:
               assert picker == "52652600266" and not privacy and not requested and not repair
               assert not os.environ["COPIES_VERSION"] and os.environ["EDIT_CHECK"] != "true"
@@ -326,6 +334,8 @@ jobs:
               groups = ["edit-old", "edit-release"]
           else:
               groups = ["core-backup", "large-list", "copies", "edit-debug"]
+              if os.environ["PROFILE_BENCH"] == "true":
+                  groups += ["privacy-only", "edit-release", "profile-benchmark"]
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               print("groups=" + json.dumps(groups, separators=(",", ":")), file=f)
               print("input_run=" + input_run, file=f)
@@ -435,12 +445,15 @@ jobs:
         env:
           COPIES_VERSION: ${{ inputs.copies_on_release }}
           EDIT_CHECK: ${{ inputs.edit_check }}
+          PROFILE_BENCH: ${{ inputs.profile_benchmark }}
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'platforms;android-36' 'platform-tools' 'build-tools;35.0.0'
           if [[ -n "$COPIES_VERSION" ]]; then exit 0; fi
           if [[ "$EDIT_CHECK" == true ]]; then
             bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:assembleFossRelease
+          elif [[ "$PROFILE_BENCH" == true ]]; then
+            bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug :app:assembleFossRelease
           else
             bash tools/ci/gradle-retry.sh --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g :app:testFossDebugUnitTest :app:assembleFossDebug
           fi
@@ -459,6 +472,7 @@ jobs:
         env:
           COPIES_VERSION: ${{ inputs.copies_on_release }}
           EDIT_CHECK: ${{ inputs.edit_check }}
+          PROFILE_BENCH: ${{ inputs.profile_benchmark }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -478,6 +492,22 @@ jobs:
             (( ${#debug[@]} == 1 ))
             cp "${debug[0]}" "$out/debug.apk"
             bash tools/ci/caller/build.sh "$out/caller.apk"
+            if [[ "$PROFILE_BENCH" == true ]]; then
+              unsigned=(app/build/outputs/apk/foss/release/*.apk)
+              (( ${#unsigned[@]} == 1 ))
+              cp "${unsigned[0]}" "$out/release-unsigned.apk"
+              keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 2 -dname CN=test
+              "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-pass pass:android --out "$out/release-test.apk" "$out/release-unsigned.apk"
+              curl -fsSL --retry 3 -o "$out/old.apk" "https://github.com/Shomer-TCL/DumberKit-Contacts/releases/download/v0.1.10/shomer-contacts-0.1.10.apk"
+              echo 'c18960f5a23cc788a1780332eaff65cb383b79c555566c66bf461df1fdd439a4  '"$out/old.apk" | sha256sum -c
+              python3 - "$out/release-unsigned.apk" "$out/release-test.apk" <<'PYCODE'
+          import re, sys, zipfile
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  return {n:z.read(n) for n in z.namelist() if not re.fullmatch(r'META-INF/[^/]+\.(?:SF|RSA|DSA|EC|MF)',n,re.I)}
+          assert payload(sys.argv[1]) == payload(sys.argv[2])
+          PYCODE
+            fi
           fi
           printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
           printf '%s\n' "$GITHUB_RUN_ID" > "$out/run.txt"
@@ -602,6 +632,7 @@ jobs:
             copies-old) test -f old.apk && test -f caller.apk ;;
             edit-old) test -f old.apk ;;
             edit-release) test -f release-test.apk ;;
+            profile-benchmark) test -f old.apk && test -f release-test.apk && test -f release-unsigned.apk ;;
             *) exit 1 ;;
           esac
       - name: Restore immutable Android 11 emulator image
@@ -629,6 +660,7 @@ jobs:
             ${{ runner.temp }}/backup-screens
             ${{ runner.temp }}/copies
             ${{ runner.temp }}/edit
+            ${{ runner.temp }}/contacts-profile-bench
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
           retention-days: 7

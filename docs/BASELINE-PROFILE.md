@@ -1,0 +1,4 @@
+# Contacts measured first-party baseline profile
+
+Observed on disposable Android 11 from the exact v0.1.10 source (e011d523), non-debuggable non-minified capture APK 121cdd0ff1cd2fe68fab4a0bb24960e8658522df158743cab8793ce3f309ba42. Capture run 53176478565 artifact 18416272003; 3 verified cold-list, D-pad, same-process warm reopen and exact number-search journeys. All ran against 60 synthetic contacts; no user data.
+The original filtered profile SHA-256 ecf3bdec866a7cfab31853c87d434cbf10840190e7c22671df1127bc0cde5f31 has 727 methods and 194 classes; all 921 descriptors match exact capture DEX. The App's release R8 compiler maps and merges these measured rules. No app logic, RAM knobs or permission changes. The optional profile_benchmark workflow adds normal QA, exact optimized release and a matched profile-vs-profile comparison; emulator measurements are directional only.

@@ -79,6 +79,10 @@ if [[ -n ${QA_INPUTS:-} ]]; then
       adb shell wm size 240x320; adb shell wm density 120
       python3 tools/ci/edit_check.py "$QA_INPUTS/old.apk" old
       ;;
+    profile-benchmark)
+      adb shell wm size 240x320; adb shell wm density 120
+      python3 tools/ci/profile_bench.py
+      ;;
     edit-release)
       adb shell wm size 240x320; adb shell wm density 120
       python3 tools/ci/edit_check.py "$QA_INPUTS/release-test.apk"
