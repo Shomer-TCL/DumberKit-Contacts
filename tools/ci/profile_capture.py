@@ -92,5 +92,5 @@ for profile in paths:
 assert all_rules and any('->' in x for x in all_rules),'no app-owned observed methods'
 rules='\n'.join(sorted(all_rules))+'\n'
 (out/'baseline-prof.txt').write_text(rules,encoding='utf8')
-(out/'capture.json').write_text(json.dumps({'source':(out/'source.sha').read_text().strip(),'capture_source':(out/'capture-source.sha').read_text().strip(),'apk_sha256':hashlib.sha256(pathlib.Path(os.environ['CONTACTS_PROFILE_CAPTURE_APK']).read_bytes()).hexdigest(),'profile_sha256':hashlib.sha256(rules.encode()).hexdigest(),'rules':len(all_rules),'methods':sum('->' in x for x in all_rules),'device':'disposable AOSP API30 x86_64','journeys':'cold list, D-pad, same-PID reopen, prewarmed number search x3'},indent=2))
+(out/'capture.json').write_text(json.dumps({'source':(out/'source.sha').read_text().strip(),'capture_source':(out/'capture-source.sha').read_text().strip(),'apk_sha256':hashlib.sha256(pathlib.Path(os.environ['CONTACTS_PROFILE_CAPTURE_APK']).read_bytes()).hexdigest(),'profile_sha256':hashlib.sha256(rules.encode()).hexdigest(),'rules':len(all_rules),'methods':sum('->' in x for x in all_rules),'device':'disposable AOSP API30 x86_64','journeys':'cold list, D-pad, same-PID reopen, number search x3; cache observations in journey-timings.txt'},indent=2))
 s.set_fixture_adb_mode(2000,'unroot')
