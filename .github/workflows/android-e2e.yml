@@ -20,6 +20,7 @@ jobs:
         run: |
           for d in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do echo "$d" >> "$GITHUB_PATH"; done
           mkdir -p "$HOME/.android/avd"
+          printf 'ANDROID_AVD_HOME=%s\n' "$HOME/.android/avd" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -40,6 +41,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/contacts-profile"
           sha256sum "${apks[0]}" > "$RUNNER_TEMP/contacts-profile/apk.sha256"
           git rev-parse HEAD > "$RUNNER_TEMP/contacts-profile/source.sha"
+          cp "${apks[0]}" "$RUNNER_TEMP/contacts-profile/profile-capture-ONLY.apk"
+          test "$(apkanalyzer manifest debuggable "${apks[0]}")" = false
+          test "$(apkanalyzer manifest application-id "${apks[0]}")" = com.shomer.contacts
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: /usr/local/lib/android/sdk/system-images/android-30/default/x86_64
